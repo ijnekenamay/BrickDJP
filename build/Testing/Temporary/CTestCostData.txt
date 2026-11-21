@@ -1,0 +1,14 @@
+audio_format 59 0.000440976
+queue_ring_buffer 57 0.00241361
+input 55 0.000590935
+host_simulator_smoke 53 0.0210963
+audio_output 51 0.00495011
+json 50 0.00088554
+settings 48 0.00140246
+wav_decoder 47 0.00125436
+audio_resampler 47 0.000664247
+deck_controller 46 0.000687843
+audio_engine 41 0.45588
+waveform_pyramid 39 0.00102757
+file_browser 34 0.00188404
+---
