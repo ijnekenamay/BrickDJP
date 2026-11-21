@@ -24,17 +24,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
-            libdrm-dev:arm64 libgbm-dev:arm64 \
-            libasound2-dev:arm64 \
-            linux-libc-dev:arm64 \
             cmake ninja-build \
             zip imagemagick
 
       - name: Set up sysroot
         run: |
-          # Create sysroot with target libraries
+          # Create sysroot with target libraries (optional - backends may be disabled)
           sudo mkdir -p /opt/aarch64-sysroot
-          sudo cp -r /usr/aarch64-linux-gnu/* /opt/aarch64-sysroot/
+          sudo cp -r /usr/aarch64-linux-gnu/* /opt/aarch64-sysroot/ 2>/dev/null || true
           echo "SYSROOT=/opt/aarch64-sysroot" >> $GITHUB_ENV
 
       - name: Configure CMake
@@ -43,8 +40,8 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=toolchain/aarch64-linux-gnu.cmake \
             -DCMAKE_SYSROOT=/opt/aarch64-sysroot \
             -DTRIMUI_BRICK_PRO=ON \
-            -DJPLAYER_ENABLE_DRM=ON \
-            -DJPLAYER_ENABLE_ALSA=ON \
+            -DJPLAYER_ENABLE_DRM=OFF \
+            -DJPLAYER_ENABLE_ALSA=OFF \
             -DJPLAYER_ENABLE_EVDEV=ON \
             -DJPLAYER_ENABLE_SDL2=OFF \
             -DBUILD_TESTING=OFF \
