@@ -1,1 +1,12 @@
+2:input
+3:json
+4:settings
+5:queue_ring_buffer
+6:wav_decoder
+7:audio_resampler
+8:deck_controller
 9:audio_engine
+10:waveform_pyramid
+11:file_browser
+12:host_simulator_smoke
+13:audio_output
