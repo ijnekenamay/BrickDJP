@@ -34,6 +34,7 @@
 #include <atomic>
 #include <vector>
 #include <array>
+#include <functional>
 
 using namespace djplayer;
 
@@ -165,9 +166,10 @@ struct UIState {
     bool a_was_pressed = false;
 };
 
+#ifdef DJPLAYER_HAS_DRM
 // Render DECK screen
 void renderDeck(SoftwareRenderer& renderer, const Palette& palette,
-                const domain::DeckState& state, const analysis::WaveformPyramid& pyramid,
+                const domain::DeckStateSnapshot& state, const analysis::WaveformPyramid& pyramid,
                 const UIState& ui) {
     renderer.clear(palette.background);
 
@@ -226,8 +228,7 @@ void renderBrowse(SoftwareRenderer& renderer, const Palette& palette, const UISt
 
         // Row background
         renderer.fillRect(0, y, 720, row_h, selected ? palette.accent : palette.raised);
-
-        // Icon
+// Icon
         uint32_t icon_color = palette.text;
         if (entry.type == library::EntryType::AudioFile) icon_color = palette.cue;
         else if (entry.type == library::EntryType::UnsupportedFile) icon_color = palette.unsupported;
@@ -276,6 +277,12 @@ void renderBrowse(SoftwareRenderer& renderer, const Palette& palette, const UISt
     }
 }
 
+#else
+// Stub functions when DRM is disabled
+void renderDeck(...) {}
+void renderBrowse(...) {}
+#endif
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -290,8 +297,8 @@ int main(int argc, char* argv[]) {
     printf("DJPlayer starting on TrimUI Brick Pro...\n");
     printf("Music root: %s\n", music_root.c_str());
 
+    // Platform backends (conditionally initialized)
 #ifdef DJPLAYER_HAS_DRM
-    // Initialize display
     platform::DrmDisplay display;
     platform::DrmDisplay::DrmDisplayConfig disp_config;
     disp_config.width = 720;
@@ -303,10 +310,16 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     printf("Display initialized: %ux%u\n", display.width(), display.height());
+#else
+    // Dummy display for non-DRM builds
+    struct DummyDisplay {
+        int width() const { return 720; }
+        int height() const { return 480; }
+    };
+    DummyDisplay display;
 #endif
 
 #ifdef DJPLAYER_HAS_ALSA
-    // Initialize audio
     platform::AlsaAudioOutput audio;
     audio::AudioConfig audio_config;
     audio_config.sample_rate = 48000;
@@ -317,16 +330,32 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     printf("Audio initialized: %uHz %uch\n", audio.info().sample_rate, audio.info().channels);
+#else
+    // Dummy audio for non-ALSA builds
+    struct DummyAudio {
+        void setRenderCallback(void(*)(float*, uint32_t, void*)) {}
+        void start() {}
+        void stop() {}
+        audio::AudioOutputInfo info() const { return {48000, 2}; }
+    };
+    DummyAudio audio;
 #endif
 
 #ifdef DJPLAYER_HAS_EVDEV
-    // Initialize input
     platform::EvdevInput input;
     if (!input.initialize()) {
         fprintf(stderr, "Input init failed: %s\n", input.lastError());
         return 1;
     }
     printf("Input initialized: %s\n", input.lastError());
+#else
+    // Dummy input for non-evdev builds
+    struct DummyInput {
+        void setCallback(std::function<void(const input::InputEvent&)>) {}
+        void shutdown() {}
+        const char* lastError() const { return "evdev not available"; }
+    };
+    DummyInput input;
 #endif
 
     // Initialize core systems
@@ -340,8 +369,12 @@ int main(int argc, char* argv[]) {
     engine.setDeckController(&deck);
 
     // Load settings
-    settings::SettingsStore store("/mnt/SDCARD/.djplayer");
-    settings::Settings settings = store.load();
+    settings::Settings settings;
+    std::string settings_error;
+    settings::SettingsStore::load("/mnt/SDCARD/.djplayer/settings.json", settings, settings_error);
+    if (!settings_error.empty()) {
+        fprintf(stderr, "Settings load warning: %s\n", settings_error.c_str());
+    }
 
     // Initialize file browser
     UIState ui;
@@ -393,7 +426,6 @@ int main(int argc, char* argv[]) {
         processor.tick(frame_start, actions);
 
         // Handle actions
-#ifdef DJPLAYER_HAS_EVDEV
         for (const auto& action : actions) {
             if (action.action == input::LogicalAction::Browse && action.type == input::ActionEventType::Press) {
                 if (ui.screen == ScreenMode::Deck) {
@@ -538,7 +570,6 @@ int main(int argc, char* argv[]) {
                 // ... other deck actions
             }
         }
-#endif
 
         // Update timers
         if (ui.jump_overlay_timer > 0) {
