@@ -3,29 +3,30 @@
 #
 # Usage: scripts/make_port_package.sh <path-to-djplayer-binary> [out-dir]
 #
-# Produces <out-dir>/djplayer-portmaster.zip containing:
-#   djplayer.sh          (main PortMaster launch script, external)
-#   djplayer/            (application folder)
-#     djplayer           (aarch64 binary)
+# Layout produced in <out-dir>:
+#   BrickDJP.sh              (main PortMaster launch script - OUTSIDE the folder)
+#   BrickDJP/                (application folder)
+#     djplayer               (aarch64 binary)
 #     control.txt
 #     launch.sh
 #     icon.png
-#   port.json
-#   gameinfo.xml
+#     port.json              (inside the app folder)
+#     gameinfo.xml           (inside the app folder)
 set -euo pipefail
 
 BIN="${1:?usage: make_port_package.sh <djplayer-binary> [out-dir]}"
 OUT="${2:-dist}"
+APP="BrickDJP"
 VERSION="0.1.0"
 
 [[ -f "$BIN" ]] || { echo "binary not found: $BIN" >&2; exit 1; }
 
 rm -rf "$OUT"
-mkdir -p "$OUT/djplayer"
+mkdir -p "$OUT/$APP"
 
-install -m 0755 "$BIN" "$OUT/djplayer/djplayer"
+install -m 0755 "$BIN" "$OUT/$APP/djplayer"
 
-cat > "$OUT/djplayer/control.txt" <<'EOF'
+cat > "$OUT/$APP/control.txt" <<'EOF'
 title=DJPlayer
 version=0.1.0
 author=Your Name
@@ -36,7 +37,7 @@ type=app
 category=audio
 EOF
 
-cat > "$OUT/djplayer/launch.sh" <<'EOF'
+cat > "$OUT/$APP/launch.sh" <<'EOF'
 #!/bin/sh
 # Minimal launcher for direct execution (fallback).
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -45,9 +46,10 @@ export SDL_KMSDRM_DEVICE_INDEX=0
 export SDL_AUDIODRIVER=alsa
 exec "$DIR/djplayer" --music-root /mnt/SDCARD/Music
 EOF
-chmod 0755 "$OUT/djplayer/launch.sh"
+chmod 0755 "$OUT/$APP/launch.sh"
 
-cat > "$OUT/djplayer.sh" <<'EOF'
+# Main PortMaster launch script (outside the app folder).
+cat > "$OUT/$APP.sh" <<'EOF'
 #!/bin/bash
 
 XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -66,7 +68,7 @@ source "$controlfolder/control.txt"
 [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
 get_controls
 
-GAMEDIR="/$directory/ports/djplayer"
+GAMEDIR="/$directory/ports/BrickDJP"
 CONFDIR="$GAMEDIR/conf"
 mkdir -p "$CONFDIR"
 cd "$GAMEDIR" || exit 1
@@ -122,15 +124,16 @@ pm_finish
 echo "=== DJPlayer Launch End ==="
 exit $RC
 EOF
-chmod 0755 "$OUT/djplayer.sh"
+chmod 0755 "$OUT/$APP.sh"
 
-cat > "$OUT/port.json" <<EOF
+# port.json lives INSIDE the app folder.
+cat > "$OUT/$APP/port.json" <<EOF
 {
     "version": 4,
     "name": "djplayer-portmaster.zip",
     "items": [
-        "djplayer.sh",
-        "djplayer"
+        "BrickDJP.sh",
+        "BrickDJP"
     ],
     "items_opt": [],
     "attr": {
@@ -152,7 +155,8 @@ cat > "$OUT/port.json" <<EOF
 }
 EOF
 
-cat > "$OUT/gameinfo.xml" <<EOF
+# gameinfo.xml lives INSIDE the app folder too.
+cat > "$OUT/$APP/gameinfo.xml" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <gameinfo>
     <title>DJPlayer</title>
@@ -164,18 +168,17 @@ cat > "$OUT/gameinfo.xml" <<EOF
     <platform>TrimUI Brick Pro</platform>
     <players>1</players>
     <rating>Everyone</rating>
-    <executable>djplayer.sh</executable>
-    <icon>djplayer/icon.png</icon>
+    <executable>BrickDJP.sh</executable>
+    <icon>icon.png</icon>
 </gameinfo>
 EOF
 
-# Icon: generate a 256x256 solid PNG with python (no ImageMagick dependency).
+# Icon: generate a 256x256 PNG with python (no ImageMagick dependency).
 if command -v python3 >/dev/null 2>&1; then
-python3 - "$OUT/djplayer/icon.png" <<'PY'
+python3 - "$OUT/$APP/icon.png" <<'PY'
 import struct, sys, zlib
 path = sys.argv[1]
 w = h = 256
-# simple vertical gradient teal -> dark
 raw = bytearray()
 for y in range(h):
     raw.append(0)  # filter type 0
@@ -198,5 +201,6 @@ else
   echo "python3 not found; skipping icon" >&2
 fi
 
-( cd "$OUT" && rm -f djplayer-portmaster.zip && zip -r -q djplayer-portmaster.zip djplayer.sh djplayer port.json gameinfo.xml )
+( cd "$OUT" && rm -f djplayer-portmaster.zip && zip -r -q djplayer-portmaster.zip "$APP.sh" "$APP" )
 echo "Package: $OUT/djplayer-portmaster.zip"
+( cd "$OUT" && find . -maxdepth 2 | sort )

@@ -68,6 +68,10 @@ private:
     // Double buffering
     DrmBuffer buffers_[2];
     int current_buffer_ = 0;
+
+    // Software buffer fallback (when dumb buffers not supported)
+    uint8_t* software_buffer_ = nullptr;
+    size_t software_buffer_size_ = 0;
 };
 
 }  // namespace djplayer::platform

@@ -336,7 +336,6 @@ int main(int argc, char* argv[]) {
 
     printf("=== DJPlayer Starting ===\n");
     printf("Version: 0.1.0\n");
-    printf("Build: %s %s\n", __DATE__, __TIME__);
     printf("Music root: %s\n", music_root.c_str());
     
     // Print backend availability
@@ -456,7 +455,6 @@ int main(int argc, char* argv[]) {
     // Wire input callback
     input::InputProcessor processor;
     concurrency::SpscQueue<input::InputEvent, 512> raw_queue;
-    concurrency::SpscQueue<input::ActionEvent, 2048> action_queue;
     std::atomic<bool> running{true};
 
 #if DJPLAYER_HAS_EVDEV
