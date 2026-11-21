@@ -60,8 +60,11 @@ jobs:
       - name: Create Portmaster package
         run: |
           mkdir -p portmaster/djplayer
+
+          # Copy binary to app folder
           cp build_arm64/djplayer_target portmaster/djplayer/djplayer
 
+          # control.txt inside app folder
           cat > portmaster/djplayer/control.txt << 'EOF'
           title=DJPlayer
           version=0.1.0
@@ -73,26 +76,64 @@ jobs:
           category=audio
           EOF
 
-          cat > portmaster/djplayer/launch.sh << 'EOF'
-          #!/bin/sh
-          # DJPlayer launch script for Portmaster
-
-          export SDL_VIDEODRIVER=KMSDRM
-          export SDL_KMSDRM_DEVICE_INDEX=0
-          export SDL_AUDIODRIVER=alsa
-
-          cd /mnt/SDCARD/Apps/djplayer
-          ./djplayer --music-root /mnt/SDCARD/Music
-          EOF
-          chmod +x portmaster/djplayer/launch.sh
-
           # Create icon
           convert -size 256x256 xc:#181818 -fill "#00D4AA" -draw "circle 128,128 128,20" \
                   -font DejaVu-Sans -pointsize 48 -fill white -gravity center \
                   -annotate +0+30 "DJ" portmaster/djplayer/icon.png
 
+          # Main PortMaster launch script (placed OUTSIDE app folder, named djplayer.sh)
+          cat > portmaster/djplayer.sh << 'EOF'
+          #!/bin/bash
+
+          XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+
+          if [ -d "/opt/system/Tools/PortMaster/" ]; then
+            controlfolder="/opt/system/Tools/PortMaster"
+          elif [ -d "/opt/tools/PortMaster/" ]; then
+            controlfolder="/opt/tools/PortMaster"
+          elif [ -d "$XDG_DATA_HOME/PortMaster/" ]; then
+            controlfolder="$XDG_DATA_HOME/PortMaster"
+          else
+            controlfolder="/roms/ports/PortMaster"
+          fi
+
+          source "$controlfolder/control.txt"
+          [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
+          get_controls
+
+          GAMEDIR="/$directory/ports/djplayer"
+          CONFDIR="$GAMEDIR/conf"
+          mkdir -p "$CONFDIR"
+          cd "$GAMEDIR" || exit 1
+
+          > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
+
+          export XDG_DATA_HOME="$CONFDIR"
+          export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+          export SDL_VIDEODRIVER=KMSDRM
+          export SDL_KMSDRM_DEVICE_INDEX=0
+          export SDL_AUDIODRIVER=alsa
+
+          $GPTOKEYB "djplayer" -c "./djplayer.gptk" &
+          pm_platform_helper "$GAMEDIR/djplayer"
+          "./djplayer" --music-root /mnt/SDCARD/Music
+
+          pm_finish
+          EOF
+          chmod +x portmaster/djplayer.sh
+
+          # Simple internal launch.sh (fallback for direct execution)
+          cat > portmaster/djplayer/launch.sh << 'EOF'
+          #!/bin/sh
+          export SDL_VIDEODRIVER=KMSDRM
+          export SDL_KMSDRM_DEVICE_INDEX=0
+          export SDL_AUDIODRIVER=alsa
+          ./djplayer --music-root /mnt/SDCARD/Music
+          EOF
+          chmod +x portmaster/djplayer/launch.sh
+
           cd portmaster
-          zip -r djplayer-portmaster.zip djplayer/
+          zip -r djplayer-portmaster.zip djplayer/ djplayer.sh
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
