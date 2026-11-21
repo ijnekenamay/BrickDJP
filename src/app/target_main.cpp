@@ -6,7 +6,9 @@
 #include "core/audio/AudioOutput.h"
 #include "core/audio/PcmRingBuffer.h"
 #include "core/codec/DecoderWorker.h"
+#include "core/concurrency/SpscQueue.h"
 #include "core/domain/DeckController.h"
+#include "core/domain/DeckState.h"
 #include "core/input/InputProcessor.h"
 #include "core/input/InputTypes.h"
 #include "core/library/FileBrowser.h"
@@ -351,22 +353,26 @@ int main(int argc, char* argv[]) {
 
     // Wire input callback
     input::InputProcessor processor;
-    input::SpscQueue<input::InputEvent, 512> raw_queue;
-    input::SpscQueue<input::ActionEvent, 2048> action_queue;
+    concurrency::SpscQueue<input::InputEvent, 512> raw_queue;
+    concurrency::SpscQueue<input::ActionEvent, 2048> action_queue;
     std::atomic<bool> running{true};
 
+#ifdef DJPLAYER_HAS_EVDEV
     input.setCallback([&](const input::InputEvent& ev) {
         if (!raw_queue.tryPush(ev)) {
             // Drop event
         }
     });
+#endif
 
+#ifdef DJPLAYER_HAS_ALSA
     // Audio render callback
     audio.setRenderCallback([&](float* out, uint32_t frames, void*) {
         engine.render(out, frames);
     });
 
     audio.start();
+#endif
 
     // Main loop
     int64_t frame_start = nowMicroseconds();
@@ -377,6 +383,7 @@ int main(int argc, char* argv[]) {
     while (running) {
         frame_start = nowMicroseconds();
 
+#ifdef DJPLAYER_HAS_EVDEV
         // Process input events
         input::InputEvent raw;
         std::vector<input::ActionEvent> actions;
@@ -386,6 +393,7 @@ int main(int argc, char* argv[]) {
         processor.tick(frame_start, actions);
 
         // Handle actions
+#ifdef DJPLAYER_HAS_EVDEV
         for (const auto& action : actions) {
             if (action.action == input::LogicalAction::Browse && action.type == input::ActionEventType::Press) {
                 if (ui.screen == ScreenMode::Deck) {
@@ -530,6 +538,7 @@ int main(int argc, char* argv[]) {
                 // ... other deck actions
             }
         }
+#endif
 
         // Update timers
         if (ui.jump_overlay_timer > 0) {
@@ -545,13 +554,13 @@ int main(int argc, char* argv[]) {
             ui.loading_track_path.clear();
         }
 
-        // Get deck state
-        domain::DeckState deck_state = deck.getState();
+    // Get deck state
+    domain::DeckStateSnapshot deck_state = deck.snapshot();
 
-        // Get waveform from decoder
-        analysis::WaveformPyramid pyramid = decoder.hasWaveformData()
-            ? decoder.getWaveformPyramid()
-            : analysis::WaveformPyramid{};  // Empty
+    // Get waveform from decoder
+    analysis::WaveformPyramid pyramid = decoder.hasWaveformData()
+        ? decoder.getWaveformPyramid()
+        : analysis::WaveformPyramid{};  // Empty
 
 #ifdef DJPLAYER_HAS_DRM
         SoftwareRenderer renderer(display);
