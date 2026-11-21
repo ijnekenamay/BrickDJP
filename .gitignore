@@ -1,0 +1,15 @@
+# Build directories
+/build/
+/build_*/
+/cmake-build-*/
+
+# Packaged output / binaries
+/dist/
+*.zip
+
+# Editor / OS
+.vs/
+.idea/
+*.user
+.DS_Store
+Thumbs.db

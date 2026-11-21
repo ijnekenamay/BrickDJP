@@ -52,20 +52,31 @@ int64_t nowMicroseconds() {
 }
 
 #if DJPLAYER_HAS_DRM
-// Simple software renderer for DRM framebuffer (XRGB8888)
+// Simple software renderer for DRM framebuffer (XRGB8888).
+// A frame is drawn into a single acquired buffer and presented once in
+// endFrame() to avoid tearing/flicker.
 class SoftwareRenderer {
 public:
-    explicit SoftwareRenderer(const platform::DrmDisplay& display) : display_(display) {}
+    explicit SoftwareRenderer(platform::DrmDisplay& display) : display_(display) {}
+
+    void beginFrame() {
+        frame_ = display_.acquireBuffer();
+    }
+
+    void endFrame() {
+        if (frame_) {
+            display_.presentBuffer(*frame_);
+            frame_.reset();
+        }
+    }
 
     void clear(uint32_t color) {
-        auto buf_opt = display_.acquireBuffer();
-        if (!buf_opt) return;
-        auto& buf = *buf_opt;
+        if (!frame_) return;
 
         const uint32_t width = display_.width();
         const uint32_t height = display_.height();
-        const uint32_t pitch = display_.pitch();
-        uint8_t* dst = buf.map_ptr;
+        const uint32_t pitch = frame_->pitch;
+        uint8_t* dst = frame_->map_ptr;
 
         for (uint32_t y = 0; y < height; ++y) {
             uint32_t* row = reinterpret_cast<uint32_t*>(dst + y * pitch);
@@ -73,17 +84,13 @@ public:
                 row[x] = color;
             }
         }
-
-        display_.presentBuffer(buf);
     }
 
     void fillRect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color) {
-        auto buf_opt = display_.acquireBuffer();
-        if (!buf_opt) return;
-        auto& buf = *buf_opt;
+        if (!frame_) return;
 
-        const uint32_t pitch = display_.pitch();
-        uint8_t* dst = buf.map_ptr;
+        const uint32_t pitch = frame_->pitch;
+        uint8_t* dst = frame_->map_ptr;
 
         uint32_t x_end = std::min(x + w, display_.width());
         uint32_t y_end = std::min(y + h, display_.height());
@@ -94,19 +101,15 @@ public:
                 row[xx] = color;
             }
         }
-
-        display_.presentBuffer(buf);
     }
 
     // Draw a simple waveform overview using extractOverview
     void drawWaveformOverview(const analysis::WaveformPyramid& pyramid, uint32_t y, uint32_t h, uint32_t color) {
-        auto buf_opt = display_.acquireBuffer();
-        if (!buf_opt) return;
-        auto& buf = *buf_opt;
+        if (!frame_) return;
 
         const uint32_t width = display_.width();
-        const uint32_t pitch = display_.pitch();
-        uint8_t* dst = buf.map_ptr;
+        const uint32_t pitch = frame_->pitch;
+        uint8_t* dst = frame_->map_ptr;
 
         // Extract overview peaks
         std::vector<analysis::WaveformPeak> overview_peaks(width);
@@ -124,12 +127,11 @@ public:
                 }
             }
         }
-
-        display_.presentBuffer(buf);
     }
 
 private:
-    const platform::DrmDisplay& display_;
+    platform::DrmDisplay& display_;
+    std::optional<platform::DrmBuffer> frame_;
 };
 
 // Color palette (XRGB8888)
@@ -346,13 +348,14 @@ int main(int argc, char* argv[]) {
     // Check DRM device if available
 #if DJPLAYER_HAS_DRM
     printf("Checking DRM devices...\n");
-    system("ls -la /dev/dri/ 2>/dev/null || echo 'No /dev/dri/'");
+    int ls_rc = system("ls -la /dev/dri/ 2>/dev/null || echo 'No /dev/dri/'");
+    (void)ls_rc;
 #endif
 
     // Platform backends (conditionally initialized)
 #if DJPLAYER_HAS_DRM
     platform::DrmDisplay display;
-    platform::DrmDisplay::DrmDisplayConfig disp_config;
+    platform::DrmDisplayConfig disp_config;
     disp_config.width = 720;
     disp_config.height = 480;
     disp_config.format = 0x34325258;  // XR24
@@ -377,7 +380,7 @@ int main(int argc, char* argv[]) {
     platform::AlsaAudioOutput audio;
     audio::AudioConfig audio_config;
     audio_config.sample_rate = 48000;
-    audio_config.channels = 2;
+    audio_config.channel_count = 2;
 
     printf("Initializing ALSA audio...\n");
     if (!audio.open(audio_config)) {
@@ -385,7 +388,7 @@ int main(int argc, char* argv[]) {
         fprintf(stderr, "Check ALSA devices with 'aplay -l'\n");
         return 1;
     }
-    printf("Audio initialized: %uHz %uch\n", audio.info().sample_rate, audio.info().channels);
+    printf("Audio initialized: %uHz %uch\n", audio.info().sample_rate, audio.info().channel_count);
 #else
     fprintf(stderr, "WARNING: ALSA backend disabled at compile time. Audio will not work.\n");
     struct DummyAudio {
@@ -436,9 +439,10 @@ int main(int argc, char* argv[]) {
     // Load settings
     settings::Settings settings;
     std::string settings_error;
-    settings::SettingsStore::load("/mnt/SDCARD/.djplayer/settings.json", settings, settings_error);
-    if (!settings_error.empty()) {
-        fprintf(stderr, "Settings load warning: %s\n", settings_error.c_str());
+    if (!settings::SettingsStore::load("/mnt/SDCARD/.djplayer/settings.json", settings, settings_error)) {
+        if (!settings_error.empty()) {
+            fprintf(stderr, "Settings load warning: %s\n", settings_error.c_str());
+        }
     }
 
     // Initialize file browser
@@ -664,11 +668,13 @@ int main(int argc, char* argv[]) {
         SoftwareRenderer renderer(display);
         Palette palette;
 
+        renderer.beginFrame();
         if (ui.screen == ScreenMode::Browse) {
             renderBrowse(renderer, palette, ui);
         } else {
             renderDeck(renderer, palette, deck_state, pyramid, ui);
         }
+        renderer.endFrame();
 #else
         // Fallback: print status
         if (++frame_count % 300 == 0) {

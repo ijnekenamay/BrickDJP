@@ -10,7 +10,7 @@ jobs:
   build:
     name: Build for TrimUI Brick Pro (aarch64)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -19,33 +19,33 @@ jobs:
       - name: Install cross-compilation toolchain
         run: |
           sudo apt-get update
-          # Enable arm64 architecture for cross-compilation
+          # Enable the arm64 architecture and its package source so we can
+          # install target (aarch64) development headers for DRM and ALSA.
           sudo dpkg --add-architecture arm64
+          CODENAME=$(lsb_release -cs)
+          sudo tee /etc/apt/sources.list.d/ubuntu-ports-arm64.sources >/dev/null <<EOF
+          Types: deb
+          URIs: http://ports.ubuntu.com/ubuntu-ports/
+          Suites: ${CODENAME} ${CODENAME}-updates ${CODENAME}-backports
+          Components: main universe restricted multiverse
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          Architectures: arm64
+          EOF
           sudo apt-get update
           sudo apt-get install -y \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
-            cmake ninja-build \
-            zip imagemagick
-
-      - name: Set up sysroot
-        run: |
-          # Create sysroot with target libraries (optional - backends may be disabled)
-          sudo mkdir -p /opt/aarch64-sysroot
-          sudo cp -r /usr/aarch64-linux-gnu/* /opt/aarch64-sysroot/ 2>/dev/null || true
-          echo "SYSROOT=/opt/aarch64-sysroot" >> $GITHUB_ENV
-
-      - name: Clean build directory
-        run: |
-          rm -rf build_arm64
+            libdrm-dev:arm64 libasound2-dev:arm64 \
+            linux-libc-dev:arm64 \
+            cmake ninja-build zip
 
       - name: Configure CMake
         run: |
+          rm -rf build_arm64
           cmake \
             -DCMAKE_TOOLCHAIN_FILE=toolchain/aarch64-linux-gnu.cmake \
-            -DCMAKE_SYSROOT=/opt/aarch64-sysroot \
             -DTRIMUI_BRICK_PRO=ON \
-            -DJPLAYER_ENABLE_DRM=OFF \
-            -DJPLAYER_ENABLE_ALSA=OFF \
+            -DJPLAYER_ENABLE_DRM=ON \
+            -DJPLAYER_ENABLE_ALSA=ON \
             -DJPLAYER_ENABLE_EVDEV=ON \
             -DJPLAYER_ENABLE_SDL2=OFF \
             -DBUILD_TESTING=OFF \
@@ -54,188 +54,21 @@ jobs:
             -S .
 
       - name: Build
-        run: |
-          cmake --build build_arm64 --config Release --parallel
+        run: cmake --build build_arm64 --config Release --parallel
 
       - name: Create Portmaster package
-        run: |
-          mkdir -p portmaster/djplayer
-
-          # Copy binary to app folder
-          cp build_arm64/djplayer_target portmaster/djplayer/djplayer
-
-          # control.txt inside app folder (legacy PortMaster format)
-          cat > portmaster/djplayer/control.txt << 'EOF'
-          title=DJPlayer
-          version=0.1.0
-          author=Your Name
-          desc=CDJ-3000 style DJ player for TrimUI Brick Pro
-          exe=djplayer
-          icon=icon.png
-          type=app
-          category=audio
-          EOF
-
-          # Create icon
-          convert -size 256x256 xc:#181818 -fill "#00D4AA" -draw "circle 128,128 128,20" \
-                  -font DejaVu-Sans -pointsize 48 -fill white -gravity center \
-                  -annotate +0+30 "DJ" portmaster/djplayer/icon.png
-
-          # Main PortMaster launch script (placed OUTSIDE app folder, named djplayer.sh)
-          cat > portmaster/djplayer.sh << 'EOF'
-          #!/bin/bash
-
-          XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
-
-          if [ -d "/opt/system/Tools/PortMaster/" ]; then
-            controlfolder="/opt/system/Tools/PortMaster"
-          elif [ -d "/opt/tools/PortMaster/" ]; then
-            controlfolder="/opt/tools/PortMaster"
-          elif [ -d "$XDG_DATA_HOME/PortMaster/" ]; then
-            controlfolder="$XDG_DATA_HOME/PortMaster"
-          else
-            controlfolder="/roms/ports/PortMaster"
-          fi
-
-          source "$controlfolder/control.txt"
-          [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
-          get_controls
-
-          GAMEDIR="/$directory/ports/djplayer"
-          CONFDIR="$GAMEDIR/conf"
-          mkdir -p "$CONFDIR"
-          cd "$GAMEDIR" || exit 1
-
-          # Redirect all output to log file with timestamps
-          exec > >(ts '[%Y-%m-%d %H:%M:%S]' | tee "$GAMEDIR/log.txt") 2>&1
-
-          echo "=== DJPlayer Launch Script Started ==="
-          echo "GAMEDIR: $GAMEDIR"
-          echo "CONFDIR: $CONFDIR"
-          echo "CFW_NAME: $CFW_NAME"
-          echo "DEVICE_ARCH: $DEVICE_ARCH"
-          echo "PWD: $(pwd)"
-          echo "Files in GAMEDIR:"
-          ls -la "$GAMEDIR"
-
-          export XDG_DATA_HOME="$CONFDIR"
-          export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
-          export SDL_VIDEODRIVER=KMSDRM
-          export SDL_KMSDRM_DEVICE_INDEX=0
-          export SDL_AUDIODRIVER=alsa
-
-          # Check DRM device
-          echo "Checking DRM devices..."
-          ls -la /dev/dri/
-          echo "Checking audio devices..."
-          cat /proc/asound/cards
-
-          # Check if binary exists and is executable
-          if [ ! -f "./djplayer" ]; then
-              echo "ERROR: ./djplayer not found!"
-              exit 1
-          fi
-          if [ ! -x "./djplayer" ]; then
-              echo "ERROR: ./djplayer not executable!"
-              chmod +x "./djplayer"
-          fi
-
-          # Run with gptokeyb for controller support
-          echo "Starting gptokeyb..."
-          $GPTOKEYB "djplayer" -c "./djplayer.gptk" &
-          GPTOKEYB_PID=$!
-          echo "gptokeyb PID: $GPTOKEYB_PID"
-
-          echo "Starting pm_platform_helper..."
-          pm_platform_helper "$GAMEDIR/djplayer"
-
-          echo "Starting DJPlayer binary..."
-          "./djplayer" --music-root /mnt/SDCARD/Music
-          DJPLAYER_EXIT=$?
-          echo "DJPlayer exited with code: $DJPLAYER_EXIT"
-
-          # Cleanup
-          if [ -n "$GPTOKEYB_PID" ]; then
-              kill $GPTOKEYB_PID 2>/dev/null
-          fi
-
-          pm_finish
-
-          echo "=== DJPlayer Launch Script Ended ==="
-          exit $DJPLAYER_EXIT
-          EOF
-          chmod +x portmaster/djplayer.sh
-
-          # Simple internal launch.sh (fallback for direct execution)
-          cat > portmaster/djplayer/launch.sh << 'EOF'
-          #!/bin/sh
-          export SDL_VIDEODRIVER=KMSDRM
-          export SDL_KMSDRM_DEVICE_INDEX=0
-          export SDL_AUDIODRIVER=alsa
-          ./djplayer --music-root /mnt/SDCARD/Music
-          EOF
-          chmod +x portmaster/djplayer/launch.sh
-
-          # Create PortMaster repository manifest (port.json) - required for TrimUI Brick Pro
-          cat > portmaster/port.json << 'EOF'
-          {
-              "version": 4,
-              "name": "djplayer-portmaster.zip",
-              "items": [
-                  "djplayer.sh",
-                  "djplayer"
-              ],
-              "items_opt": [],
-              "attr": {
-                  "title": "DJPlayer",
-                  "porter": ["Your Name"],
-                  "desc": "CDJ-3000 style DJ player for TrimUI Brick Pro",
-                  "desc_md": null,
-                  "inst": "Ready to run - place music files in /mnt/SDCARD/Music/",
-                  "inst_md": null,
-                  "genres": ["audio", "music"],
-                  "image": null,
-                  "rtr": true,
-                  "exp": false,
-                  "runtime": null,
-                  "min_glibc": "2.31",
-                  "reqs": [],
-                  "arch": ["aarch64"]
-              }
-          }
-          EOF
-
-          # Create gameinfo.xml for PortMaster compatibility
-          cat > portmaster/gameinfo.xml << 'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <gameinfo>
-              <title>DJPlayer</title>
-              <description>CDJ-3000 style DJ player for TrimUI Brick Pro</description>
-              <version>0.1.0</version>
-              <developer>Your Name</developer>
-              <genre>Audio/Music</genre>
-              <release_date>2024</release_date>
-              <platform>TrimUI Brick Pro</platform>
-              <players>1</players>
-              <rating>Everyone</rating>
-              <executable>djplayer.sh</executable>
-              <icon>djplayer/icon.png</icon>
-          </gameinfo>
-          EOF
-
-          cd portmaster
-          zip -r djplayer-portmaster.zip djplayer/ djplayer.sh port.json gameinfo.xml
+        run: bash scripts/make_port_package.sh build_arm64/djplayer_target dist
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: djplayer-portmaster
-          path: portmaster/djplayer-portmaster.zip
+          path: dist/djplayer-portmaster.zip
           retention-days: 30
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v1
         with:
-          files: portmaster/djplayer-portmaster.zip
+          files: dist/djplayer-portmaster.zip
           generate_release_notes: true

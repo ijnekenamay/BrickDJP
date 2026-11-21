@@ -30,13 +30,14 @@ endif()
 # Target platform backends
 set(DJPLAYER_DRM_AVAILABLE OFF)
 if(DJPLAYER_ENABLE_DRM)
+    find_path(DRM_INCLUDE_DIR xf86drm.h)
+    find_path(DRM_FOURCC_INCLUDE_DIR drm_fourcc.h PATH_SUFFIXES libdrm)
     find_library(DRM_LIBRARY drm)
-    find_library(GBM_LIBRARY gbm)
-    if(DRM_LIBRARY AND GBM_LIBRARY)
+    if(DRM_LIBRARY AND DRM_INCLUDE_DIR AND DRM_FOURCC_INCLUDE_DIR)
         set(DJPLAYER_DRM_AVAILABLE ON)
-        message(STATUS "DRM/GBM found: display backend enabled")
+        message(STATUS "DRM found: display backend enabled (headers: ${DRM_INCLUDE_DIR}, ${DRM_FOURCC_INCLUDE_DIR})")
     else()
-        message(STATUS "DRM/GBM not found: display backend disabled")
+        message(STATUS "DRM not found: display backend disabled (lib=${DRM_LIBRARY}, include=${DRM_INCLUDE_DIR}, fourcc=${DRM_FOURCC_INCLUDE_DIR})")
     endif()
 endif()
 
@@ -134,7 +135,13 @@ if(DJPLAYER_DRM_AVAILABLE)
         PRIVATE
         src/platform/drm/DrmDisplay.cpp
     )
-    target_link_libraries(djplayer_platform PUBLIC ${DRM_LIBRARY} ${GBM_LIBRARY})
+    target_include_directories(
+        djplayer_platform
+        PUBLIC
+        ${DRM_INCLUDE_DIR}
+        ${DRM_FOURCC_INCLUDE_DIR}
+    )
+    target_link_libraries(djplayer_platform PUBLIC ${DRM_LIBRARY})
     target_compile_definitions(djplayer_platform PUBLIC DJPLAYER_HAS_DRM=1)
 endif()
 

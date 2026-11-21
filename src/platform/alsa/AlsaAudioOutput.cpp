@@ -17,7 +17,7 @@ bool AlsaAudioOutput::open(const audio::AudioConfig& config) {
     error_.clear();
 
     config_.sample_rate = config.sample_rate;
-    config_.channels = config.channels;
+    config_.channels = config.channel_count;
 
     // Open PCM device
     int err = snd_pcm_open(&pcm_handle_, config_.device.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
@@ -34,11 +34,12 @@ bool AlsaAudioOutput::open(const audio::AudioConfig& config) {
     snd_pcm_uframes_t buffer_size;
     snd_pcm_get_params(pcm_handle_, &buffer_size, nullptr);
 
+    info_.name = "alsa:" + config_.device;
     info_.sample_rate = config_.sample_rate;
-    info_.channels = config_.channels;
-    info_.format = audio::AudioFormat::Float32;
+    info_.channel_count = config_.channels;
+    info_.valid_bits = 32;
     info_.buffer_frames = static_cast<uint32_t>(buffer_size);
-    info_.is_output = true;
+    info_.is_float = true;
 
     // Allocate write buffer for non-mmap mode
     write_buffer_.resize(config_.buffer_frames * config_.channels * sizeof(float));
@@ -188,7 +189,7 @@ void AlsaAudioOutput::runAudioThread() noexcept {
             }
 
             // Get mmap area
-            snd_pcm_channel_area_t* areas;
+            const snd_pcm_channel_area_t* areas = nullptr;
             snd_pcm_uframes_t offset;
             snd_pcm_uframes_t frames = frames_per_period;
 
@@ -207,7 +208,7 @@ void AlsaAudioOutput::runAudioThread() noexcept {
 
             // Render directly to mmap buffer
             float* dst = reinterpret_cast<float*>(reinterpret_cast<char*>(areas[0].addr) + offset * bytes_per_frame);
-            render_cb_(dst, frames, render_user_);
+            render_cb_(render_user_, dst, frames);
 
             // Commit
             err = snd_pcm_mmap_commit(pcm_handle_, offset, frames);
@@ -239,7 +240,7 @@ void AlsaAudioOutput::runAudioThread() noexcept {
 
             // Render to local buffer
             float* dst = reinterpret_cast<float*>(write_buffer_.data());
-            render_cb_(dst, frames_per_period, render_user_);
+            render_cb_(render_user_, dst, frames_per_period);
 
             // Write to ALSA
             snd_pcm_sframes_t written = snd_pcm_writei(pcm_handle_, write_buffer_.data(), frames_per_period);

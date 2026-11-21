@@ -85,6 +85,10 @@ bool DrmDisplay::initialize(const DrmDisplayConfig& config) {
         return false;
     }
 
+    // CRTC index within the resource list (needed later for plane selection).
+    // Computed while resources are still valid.
+    int crtc_index = 0;
+
     // Find a connected connector
     for (int i = 0; i < res->count_connectors; ++i) {
         drmModeConnector* conn = drmModeGetConnector(fd_, res->connectors[i]);
@@ -105,6 +109,7 @@ bool DrmDisplay::initialize(const DrmDisplayConfig& config) {
                     if (enc) {
                         if (enc->possible_crtcs & (1 << j)) {
                             crtc_id_ = res->crtcs[j];
+                            crtc_index = j;
                             drmModeFreeEncoder(enc);
                             break;
                         }
@@ -182,7 +187,7 @@ bool DrmDisplay::initialize(const DrmDisplayConfig& config) {
     if (plane_res) {
         for (uint32_t i = 0; i < plane_res->count_planes; ++i) {
             drmModePlane* plane = drmModeGetPlane(fd_, plane_res->planes[i]);
-            if (plane && (plane->possible_crtcs & (1 << (crtc_id_ - res->crtcs[0])))) {
+            if (plane && (plane->possible_crtcs & (1u << crtc_index))) {
                 plane_id_ = plane->plane_id;
                 drmModeFreePlane(plane);
                 break;

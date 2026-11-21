@@ -10,27 +10,35 @@ set(CMAKE_SYSTEM_PROCESSOR aarch64)
 set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)
 set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)
 
-# Sysroot path (where target libraries/headers are)
-# Can be overridden via -DCMAKE_SYSROOT=/path/to/sysroot
+# Sysroot path (where target libraries/headers are).
+# Can be overridden via -DCMAKE_SYSROOT=/path/to/sysroot.
 # On MSYS2: /ucrt64/aarch64-linux-gnu
-# On Linux (GitHub Actions): /opt/aarch64-sysroot
+# On Linux:   leave unset so the cross compiler's built-in multiarch paths
+#             (/usr/aarch64-linux-gnu and /usr/lib/aarch64-linux-gnu) are used.
 if(NOT CMAKE_SYSROOT)
-  set(CMAKE_SYSROOT "/ucrt64/aarch64-linux-gnu" CACHE PATH "Target sysroot")
+  if(EXISTS "/ucrt64/aarch64-linux-gnu")
+    set(CMAKE_SYSROOT "/ucrt64/aarch64-linux-gnu" CACHE PATH "Target sysroot")
+  endif()
 endif()
 
-# Search paths for libraries/headers in sysroot only
-set(CMAKE_FIND_ROOT_PATH "${CMAKE_SYSROOT}")
-set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
-set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
-set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
-set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+# Search paths for libraries/headers in the sysroot only (when set).
+if(CMAKE_SYSROOT)
+  set(CMAKE_FIND_ROOT_PATH "${CMAKE_SYSROOT}")
+  set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+  set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+  set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+  set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+endif()
 
-# Compiler flags for TrimUI Brick Pro (RK3326/RK3566 - ARM Cortex-A35/A55)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mcpu=cortex-a55 -mtune=cortex-a55" CACHE STRING "")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mcpu=cortex-a55 -mtune=cortex-a55" CACHE STRING "")
+# Compiler flags: use a baseline ARMv8-A target so the binary runs on all
+# TrimUI/allwinner variants (Cortex-A35/A53/A55). Do not force a specific
+# -mcpu, which could emit instructions unsupported by the device CPU.
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=armv8-a" CACHE STRING "")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=armv8-a" CACHE STRING "")
 
-# Linker flags
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--as-needed -Wl,-z,relro,-z,now" CACHE STRING "")
+# Linker flags. Link the C++ runtime statically so the binary does not depend
+# on a matching libstdc++ being present on the device.
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--as-needed -Wl,-z,relro,-z,now -static-libstdc++ -static-libgcc" CACHE STRING "")
 
 # Build type
 set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
