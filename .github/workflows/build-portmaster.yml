@@ -106,7 +106,17 @@ jobs:
           mkdir -p "$CONFDIR"
           cd "$GAMEDIR" || exit 1
 
-          > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
+          # Redirect all output to log file with timestamps
+          exec > >(ts '[%Y-%m-%d %H:%M:%S]' | tee "$GAMEDIR/log.txt") 2>&1
+
+          echo "=== DJPlayer Launch Script Started ==="
+          echo "GAMEDIR: $GAMEDIR"
+          echo "CONFDIR: $CONFDIR"
+          echo "CFW_NAME: $CFW_NAME"
+          echo "DEVICE_ARCH: $DEVICE_ARCH"
+          echo "PWD: $(pwd)"
+          echo "Files in GAMEDIR:"
+          ls -la "$GAMEDIR"
 
           export XDG_DATA_HOME="$CONFDIR"
           export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
@@ -114,11 +124,45 @@ jobs:
           export SDL_KMSDRM_DEVICE_INDEX=0
           export SDL_AUDIODRIVER=alsa
 
+          # Check DRM device
+          echo "Checking DRM devices..."
+          ls -la /dev/dri/
+          echo "Checking audio devices..."
+          cat /proc/asound/cards
+
+          # Check if binary exists and is executable
+          if [ ! -f "./djplayer" ]; then
+              echo "ERROR: ./djplayer not found!"
+              exit 1
+          fi
+          if [ ! -x "./djplayer" ]; then
+              echo "ERROR: ./djplayer not executable!"
+              chmod +x "./djplayer"
+          fi
+
+          # Run with gptokeyb for controller support
+          echo "Starting gptokeyb..."
           $GPTOKEYB "djplayer" -c "./djplayer.gptk" &
+          GPTOKEYB_PID=$!
+          echo "gptokeyb PID: $GPTOKEYB_PID"
+
+          echo "Starting pm_platform_helper..."
           pm_platform_helper "$GAMEDIR/djplayer"
+
+          echo "Starting DJPlayer binary..."
           "./djplayer" --music-root /mnt/SDCARD/Music
+          DJPLAYER_EXIT=$?
+          echo "DJPlayer exited with code: $DJPLAYER_EXIT"
+
+          # Cleanup
+          if [ -n "$GPTOKEYB_PID" ]; then
+              kill $GPTOKEYB_PID 2>/dev/null
+          fi
 
           pm_finish
+
+          echo "=== DJPlayer Launch Script Ended ==="
+          exit $DJPLAYER_EXIT
           EOF
           chmod +x portmaster/djplayer.sh
 

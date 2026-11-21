@@ -36,6 +36,7 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <cinttypes>
 
 using namespace djplayer;
 
@@ -327,8 +328,26 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    printf("DJPlayer starting on TrimUI Brick Pro...\n");
+    // Enable line buffering for real-time log output
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    setvbuf(stderr, nullptr, _IOLBF, 0);
+
+    printf("=== DJPlayer Starting ===\n");
+    printf("Version: 0.1.0\n");
+    printf("Build: %s %s\n", __DATE__, __TIME__);
     printf("Music root: %s\n", music_root.c_str());
+    
+    // Print backend availability
+    printf("Backends: DRM=%s ALSA=%s EVDEV=%s\n",
+           DJPLAYER_HAS_DRM ? "YES" : "NO",
+           DJPLAYER_HAS_ALSA ? "YES" : "NO",
+           DJPLAYER_HAS_EVDEV ? "YES" : "NO");
+
+    // Check DRM device if available
+#if DJPLAYER_HAS_DRM
+    printf("Checking DRM devices...\n");
+    system("ls -la /dev/dri/ 2>/dev/null || echo 'No /dev/dri/'");
+#endif
 
     // Platform backends (conditionally initialized)
 #if DJPLAYER_HAS_DRM
@@ -338,13 +357,15 @@ int main(int argc, char* argv[]) {
     disp_config.height = 480;
     disp_config.format = 0x34325258;  // XR24
 
+    printf("Initializing DRM display...\n");
     if (!display.initialize(disp_config)) {
-        fprintf(stderr, "Display init failed: %s\n", display.lastError());
+        fprintf(stderr, "FATAL: Display init failed: %s\n", display.lastError());
+        fprintf(stderr, "Check /dev/dri/card0 exists and permissions.\n");
         return 1;
     }
-    printf("Display initialized: %ux%u\n", display.width(), display.height());
+    printf("Display initialized: %ux%u (pitch: %u)\n", display.width(), display.height(), display.pitch());
 #else
-    // Dummy display for non-DRM builds
+    fprintf(stderr, "WARNING: DRM backend disabled at compile time. Display will not work.\n");
     struct DummyDisplay {
         int width() const { return 720; }
         int height() const { return 480; }
@@ -358,13 +379,15 @@ int main(int argc, char* argv[]) {
     audio_config.sample_rate = 48000;
     audio_config.channels = 2;
 
+    printf("Initializing ALSA audio...\n");
     if (!audio.open(audio_config)) {
-        fprintf(stderr, "Audio init failed: %s\n", audio.lastError());
+        fprintf(stderr, "FATAL: Audio init failed: %s\n", audio.lastError());
+        fprintf(stderr, "Check ALSA devices with 'aplay -l'\n");
         return 1;
     }
     printf("Audio initialized: %uHz %uch\n", audio.info().sample_rate, audio.info().channels);
 #else
-    // Dummy audio for non-ALSA builds
+    fprintf(stderr, "WARNING: ALSA backend disabled at compile time. Audio will not work.\n");
     struct DummyAudio {
         void setRenderCallback(audio::AudioRenderCallback, void*) {}
         void start() {}
@@ -376,13 +399,15 @@ int main(int argc, char* argv[]) {
 
 #if DJPLAYER_HAS_EVDEV
     platform::EvdevInput input;
+    printf("Initializing evdev input...\n");
     if (!input.initialize()) {
-        fprintf(stderr, "Input init failed: %s\n", input.lastError());
+        fprintf(stderr, "FATAL: Input init failed: %s\n", input.lastError());
+        fprintf(stderr, "Check /dev/input/ devices and permissions.\n");
         return 1;
     }
-    printf("Input initialized: %s\n", input.lastError());
+    printf("Input initialized successfully\n");
 #else
-    // Dummy input for non-evdev builds
+    fprintf(stderr, "WARNING: EVDEV backend disabled at compile time. Input will not work.\n");
     struct DummyInput {
         void setCallback(std::function<void(const input::InputEvent&)>) {}
         void shutdown() {}
@@ -398,6 +423,9 @@ int main(int argc, char* argv[]) {
     // Set up audio callback: AlsaAudioOutput calls AudioEngine::renderCallback with engine as user data
     audio.setRenderCallback(audio::AudioEngine::renderCallback, &engine);
     audio.start();
+    printf("Audio engine started\n");
+#else
+    fprintf(stderr, "WARNING: Audio engine running without output backend\n");
 #endif
 
     codec::DecoderWorker decoder(engine);
@@ -440,8 +468,20 @@ int main(int argc, char* argv[]) {
     int frame_count = 0;
 
     printf("Entering main loop...\n");
+    int64_t last_status_log = 0;
 
     while (running) {
+        // Periodic status log every 5 seconds
+        int64_t now = nowMicroseconds();
+        if (now - last_status_log > 5'000'000) {
+            printf("[STATUS] Frame: %d, Deck: %s, Screen: %s, TrackLoading: %s, DecoderActive: %s\n",
+                   frame_count,
+                   domain::toString(deck.snapshot().play_state),
+                   ui.screen == ScreenMode::Deck ? "DECK" : "BROWSE",
+                   ui.track_loading ? "YES" : "NO",
+                   decoder.isActive() ? "YES" : "NO");
+            last_status_log = now;
+        }
         frame_start = nowMicroseconds();
 
         // Process input events
