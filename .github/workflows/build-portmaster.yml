@@ -34,6 +34,10 @@ jobs:
           sudo cp -r /usr/aarch64-linux-gnu/* /opt/aarch64-sysroot/ 2>/dev/null || true
           echo "SYSROOT=/opt/aarch64-sysroot" >> $GITHUB_ENV
 
+      - name: Clean build directory
+        run: |
+          rm -rf build_arm64
+
       - name: Configure CMake
         run: |
           cmake \
