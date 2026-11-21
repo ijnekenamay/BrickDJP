@@ -11,9 +11,12 @@ set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)
 set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)
 
 # Sysroot path (where target libraries/headers are)
+# Can be overridden via -DCMAKE_SYSROOT=/path/to/sysroot
 # On MSYS2: /ucrt64/aarch64-linux-gnu
-# On Linux: /usr/aarch64-linux-gnu
-set(CMAKE_SYSROOT "/ucrt64/aarch64-linux-gnu" CACHE PATH "Target sysroot")
+# On Linux (GitHub Actions): /opt/aarch64-sysroot
+if(NOT CMAKE_SYSROOT)
+  set(CMAKE_SYSROOT "/ucrt64/aarch64-linux-gnu" CACHE PATH "Target sysroot")
+endif()
 
 # Search paths for libraries/headers in sysroot only
 set(CMAKE_FIND_ROOT_PATH "${CMAKE_SYSROOT}")
