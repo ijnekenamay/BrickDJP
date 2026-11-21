@@ -1,0 +1,105 @@
+name: Build Portmaster Package
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build for TrimUI Brick Pro (aarch64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install cross-compilation toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+            libdrm-dev:arm64 libgbm-dev:arm64 \
+            libasound2-dev:arm64 \
+            linux-libc-dev:arm64 \
+            cmake ninja-build \
+            zip imagemagick
+
+      - name: Set up sysroot
+        run: |
+          # Create sysroot with target libraries
+          sudo mkdir -p /opt/aarch64-sysroot
+          sudo cp -r /usr/aarch64-linux-gnu/* /opt/aarch64-sysroot/
+          echo "SYSROOT=/opt/aarch64-sysroot" >> $GITHUB_ENV
+
+      - name: Configure CMake
+        run: |
+          cmake \
+            -DCMAKE_TOOLCHAIN_FILE=toolchain/aarch64-linux-gnu.cmake \
+            -DCMAKE_SYSROOT=/opt/aarch64-sysroot \
+            -DTRIMUI_BRICK_PRO=ON \
+            -DJPLAYER_ENABLE_DRM=ON \
+            -DJPLAYER_ENABLE_ALSA=ON \
+            -DJPLAYER_ENABLE_EVDEV=ON \
+            -DJPLAYER_ENABLE_SDL2=OFF \
+            -DBUILD_TESTING=OFF \
+            -DCMAKE_BUILD_TYPE=Release \
+            -B build_arm64 \
+            -S .
+
+      - name: Build
+        run: |
+          cmake --build build_arm64 --config Release --parallel
+
+      - name: Create Portmaster package
+        run: |
+          mkdir -p portmaster/djplayer
+          cp build_arm64/djplayer_target portmaster/djplayer/djplayer
+
+          cat > portmaster/djplayer/control.txt << 'EOF'
+          title=DJPlayer
+          version=0.1.0
+          author=Your Name
+          desc=CDJ-3000 style DJ player for TrimUI Brick Pro
+          exe=djplayer
+          icon=icon.png
+          type=app
+          category=audio
+          EOF
+
+          cat > portmaster/djplayer/launch.sh << 'EOF'
+          #!/bin/sh
+          # DJPlayer launch script for Portmaster
+
+          export SDL_VIDEODRIVER=KMSDRM
+          export SDL_KMSDRM_DEVICE_INDEX=0
+          export SDL_AUDIODRIVER=alsa
+
+          cd /mnt/SDCARD/Apps/djplayer
+          ./djplayer --music-root /mnt/SDCARD/Music
+          EOF
+          chmod +x portmaster/djplayer/launch.sh
+
+          # Create icon
+          convert -size 256x256 xc:#181818 -fill "#00D4AA" -draw "circle 128,128 128,20" \
+                  -font DejaVu-Sans -pointsize 48 -fill white -gravity center \
+                  -annotate +0+30 "DJ" portmaster/djplayer/icon.png
+
+          cd portmaster
+          zip -r djplayer-portmaster.zip djplayer/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: djplayer-portmaster
+          path: portmaster/djplayer-portmaster.zip
+          retention-days: 30
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v1
+        with:
+          files: portmaster/djplayer-portmaster.zip
+          generate_release_notes: true
