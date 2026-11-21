@@ -12,9 +12,17 @@
 #include "core/library/FileBrowser.h"
 #include "core/settings/Settings.h"
 #include "core/settings/SettingsStore.h"
+
+// Platform backends (conditional)
+#if DJPLAYER_HAS_ALSA
 #include "platform/alsa/AlsaAudioOutput.h"
+#endif
+#if DJPLAYER_HAS_DRM
 #include "platform/drm/DrmDisplay.h"
+#endif
+#if DJPLAYER_HAS_EVDEV
 #include "platform/evdev/EvdevInput.h"
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -280,6 +288,7 @@ int main(int argc, char* argv[]) {
     printf("DJPlayer starting on TrimUI Brick Pro...\n");
     printf("Music root: %s\n", music_root.c_str());
 
+#ifdef DJPLAYER_HAS_DRM
     // Initialize display
     platform::DrmDisplay display;
     platform::DrmDisplay::DrmDisplayConfig disp_config;
@@ -292,7 +301,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     printf("Display initialized: %ux%u\n", display.width(), display.height());
+#endif
 
+#ifdef DJPLAYER_HAS_ALSA
     // Initialize audio
     platform::AlsaAudioOutput audio;
     audio::AudioConfig audio_config;
@@ -304,7 +315,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     printf("Audio initialized: %uHz %uch\n", audio.info().sample_rate, audio.info().channels);
+#endif
 
+#ifdef DJPLAYER_HAS_EVDEV
     // Initialize input
     platform::EvdevInput input;
     if (!input.initialize()) {
@@ -312,6 +325,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     printf("Input initialized: %s\n", input.lastError());
+#endif
 
     // Initialize core systems
     audio::AudioEngine engine;
@@ -539,7 +553,7 @@ int main(int argc, char* argv[]) {
             ? decoder.getWaveformPyramid()
             : analysis::WaveformPyramid{};  // Empty
 
-        // Render
+#ifdef DJPLAYER_HAS_DRM
         SoftwareRenderer renderer(display);
         Palette palette;
 
@@ -548,6 +562,14 @@ int main(int argc, char* argv[]) {
         } else {
             renderDeck(renderer, palette, deck_state, pyramid, ui);
         }
+#else
+        // Fallback: print status
+        if (++frame_count % 300 == 0) {
+            printf("Frame %d, deck: %s, screen: %s\n", frame_count,
+                   domain::toString(deck_state.play_state),
+                   ui.screen == ScreenMode::Deck ? "DECK" : "BROWSE");
+        }
+#endif
 
         // Frame pacing
         int64_t frame_end = nowMicroseconds();
@@ -555,20 +577,19 @@ int main(int argc, char* argv[]) {
         if (elapsed < FRAME_US) {
             std::this_thread::sleep_for(std::chrono::microseconds(FRAME_US - elapsed));
         }
-
-        if (++frame_count % 300 == 0) {
-            // Periodic status print
-            printf("Frame %d, deck: %s, screen: %s\n", frame_count,
-                   domain::toString(deck_state.play_state),
-                   ui.screen == ScreenMode::Deck ? "DECK" : "BROWSE");
-        }
     }
 
     // Cleanup
+#ifdef DJPLAYER_HAS_ALSA
     audio.stop();
-    decoder.stop();
+#endif
+#ifdef DJPLAYER_HAS_EVDEV
     input.shutdown();
+#endif
+#ifdef DJPLAYER_HAS_DRM
     display.shutdown();
+#endif
+    decoder.stop();
 
     printf("DJPlayer stopped.\n");
     return 0;

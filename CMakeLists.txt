@@ -191,6 +191,16 @@ if(TRIMUI_BRICK_PRO OR (DJPLAYER_DRM_AVAILABLE AND DJPLAYER_ALSA_AVAILABLE AND D
         DJPLAYER_VERSION="${PROJECT_VERSION}"
         DJPLAYER_TARGET=1
     )
+    # Only define platform backends that are actually available
+    if(DJPLAYER_DRM_AVAILABLE)
+        target_compile_definitions(djplayer_target PRIVATE DJPLAYER_HAS_DRM=1)
+    endif()
+    if(DJPLAYER_ALSA_AVAILABLE)
+        target_compile_definitions(djplayer_target PRIVATE DJPLAYER_HAS_ALSA=1)
+    endif()
+    if(DJPLAYER_EVDEV_AVAILABLE)
+        target_compile_definitions(djplayer_target PRIVATE DJPLAYER_HAS_EVDEV=1)
+    endif()
     # Strip symbols for smaller binary
     set_target_properties(djplayer_target PROPERTIES
         CXX_STANDARD 17
