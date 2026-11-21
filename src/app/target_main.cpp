@@ -35,6 +35,7 @@
 #include <vector>
 #include <array>
 #include <functional>
+#include <optional>
 
 using namespace djplayer;
 
@@ -49,6 +50,7 @@ int64_t nowMicroseconds() {
     return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+#if DJPLAYER_HAS_DRM
 // Simple software renderer for DRM framebuffer (XRGB8888)
 class SoftwareRenderer {
 public:
@@ -95,7 +97,7 @@ public:
         display_.presentBuffer(buf);
     }
 
-    // Draw a simple waveform overview (placeholder)
+    // Draw a simple waveform overview using extractOverview
     void drawWaveformOverview(const analysis::WaveformPyramid& pyramid, uint32_t y, uint32_t h, uint32_t color) {
         auto buf_opt = display_.acquireBuffer();
         if (!buf_opt) return;
@@ -105,17 +107,15 @@ public:
         const uint32_t pitch = display_.pitch();
         uint8_t* dst = buf.map_ptr;
 
-        const float* overview = pyramid.overview();
-        size_t overview_size = pyramid.overviewFrames();
+        // Extract overview peaks
+        std::vector<analysis::WaveformPeak> overview_peaks(width);
+        pyramid.extractOverview(overview_peaks.data(), width);
 
         for (uint32_t x = 0; x < width; ++x) {
-            size_t idx = (x * overview_size) / width;
-            if (idx >= overview_size) idx = overview_size - 1;
-            float peak = overview[idx];
+            float peak = std::max(std::abs(overview_peaks[x].min_val), overview_peaks[x].max_val);
             int bar_h = static_cast<int>(peak * h);
-            int center = y + h / 2;
+            int center = static_cast<int>(y) + static_cast<int>(h) / 2;
 
-            uint32_t* col = reinterpret_cast<uint32_t*>(dst + x * 4);
             for (int yy = center - bar_h; yy <= center + bar_h; ++yy) {
                 if (yy >= 0 && static_cast<uint32_t>(yy) < display_.height()) {
                     uint32_t* row = reinterpret_cast<uint32_t*>(dst + yy * pitch);
@@ -166,7 +166,6 @@ struct UIState {
     bool a_was_pressed = false;
 };
 
-#ifdef DJPLAYER_HAS_DRM
 // Render DECK screen
 void renderDeck(SoftwareRenderer& renderer, const Palette& palette,
                 const domain::DeckStateSnapshot& state, const analysis::WaveformPyramid& pyramid,
@@ -228,7 +227,8 @@ void renderBrowse(SoftwareRenderer& renderer, const Palette& palette, const UISt
 
         // Row background
         renderer.fillRect(0, y, 720, row_h, selected ? palette.accent : palette.raised);
-// Icon
+
+        // Icon
         uint32_t icon_color = palette.text;
         if (entry.type == library::EntryType::AudioFile) icon_color = palette.cue;
         else if (entry.type == library::EntryType::UnsupportedFile) icon_color = palette.unsupported;
@@ -278,10 +278,43 @@ void renderBrowse(SoftwareRenderer& renderer, const Palette& palette, const UISt
 }
 
 #else
-// Stub functions when DRM is disabled
+// Dummy types and stubs when DRM is disabled
+struct Palette {
+    uint32_t background = 0xFF181818;
+    uint32_t panel = 0xFF202020;
+    uint32_t raised = 0xFF282828;
+    uint32_t divider = 0xFF383838;
+    uint32_t text = 0xFFFFFFFF;
+    uint32_t accent = 0xFF00D4AA;
+    uint32_t warning = 0xFFFFAA00;
+    uint32_t error = 0xFFFF4444;
+    uint32_t cue = 0xFFFF6600;
+    uint32_t played = 0xFF00FF00;
+    uint32_t unsupported = 0xFF888888;
+};
+
+enum class ScreenMode { Deck, Browse };
+
+struct UIState {
+    ScreenMode screen = ScreenMode::Deck;
+    bool browse_show_info = false;
+    library::FileBrowser browser;
+    char jump_overlay_char = 0;
+    int64_t jump_overlay_timer = 0;
+    int jump_letter_index = 0;
+    size_t jump_page = 0;
+    std::string toast_message;
+    int64_t toast_timer = 0;
+    bool track_loading = false;
+    std::string loading_track_path;
+    int64_t last_a_press = 0;
+    bool a_was_pressed = false;
+};
+
 void renderDeck(...) {}
 void renderBrowse(...) {}
-#endif
+
+#endif  // DJPLAYER_HAS_DRM
 
 }  // namespace
 
@@ -298,7 +331,7 @@ int main(int argc, char* argv[]) {
     printf("Music root: %s\n", music_root.c_str());
 
     // Platform backends (conditionally initialized)
-#ifdef DJPLAYER_HAS_DRM
+#if DJPLAYER_HAS_DRM
     platform::DrmDisplay display;
     platform::DrmDisplay::DrmDisplayConfig disp_config;
     disp_config.width = 720;
@@ -319,7 +352,7 @@ int main(int argc, char* argv[]) {
     DummyDisplay display;
 #endif
 
-#ifdef DJPLAYER_HAS_ALSA
+#if DJPLAYER_HAS_ALSA
     platform::AlsaAudioOutput audio;
     audio::AudioConfig audio_config;
     audio_config.sample_rate = 48000;
@@ -333,15 +366,15 @@ int main(int argc, char* argv[]) {
 #else
     // Dummy audio for non-ALSA builds
     struct DummyAudio {
-        void setRenderCallback(void(*)(float*, uint32_t, void*)) {}
+        void setRenderCallback(audio::AudioRenderCallback, void*) {}
         void start() {}
         void stop() {}
-        audio::AudioOutputInfo info() const { return {48000, 2}; }
+        audio::AudioDeviceInfo info() const { return {"dummy", 48000, 2, 0, 0, true}; }
     };
     DummyAudio audio;
 #endif
 
-#ifdef DJPLAYER_HAS_EVDEV
+#if DJPLAYER_HAS_EVDEV
     platform::EvdevInput input;
     if (!input.initialize()) {
         fprintf(stderr, "Input init failed: %s\n", input.lastError());
@@ -360,13 +393,17 @@ int main(int argc, char* argv[]) {
 
     // Initialize core systems
     audio::AudioEngine engine;
-    engine.setAudioOutput(&audio);
 
-    codec::DecoderWorker decoder;
+#if DJPLAYER_HAS_ALSA
+    // Set up audio callback: AlsaAudioOutput calls AudioEngine::renderCallback with engine as user data
+    audio.setRenderCallback(audio::AudioEngine::renderCallback, &engine);
+    audio.start();
+#endif
+
+    codec::DecoderWorker decoder(engine);
     decoder.start();
 
-    domain::DeckController deck(48000);
-    engine.setDeckController(&deck);
+    domain::DeckController& deck = engine.deckController();
 
     // Load settings
     settings::Settings settings;
@@ -390,21 +427,12 @@ int main(int argc, char* argv[]) {
     concurrency::SpscQueue<input::ActionEvent, 2048> action_queue;
     std::atomic<bool> running{true};
 
-#ifdef DJPLAYER_HAS_EVDEV
+#if DJPLAYER_HAS_EVDEV
     input.setCallback([&](const input::InputEvent& ev) {
         if (!raw_queue.tryPush(ev)) {
             // Drop event
         }
     });
-#endif
-
-#ifdef DJPLAYER_HAS_ALSA
-    // Audio render callback
-    audio.setRenderCallback([&](float* out, uint32_t frames, void*) {
-        engine.render(out, frames);
-    });
-
-    audio.start();
 #endif
 
     // Main loop
@@ -416,7 +444,6 @@ int main(int argc, char* argv[]) {
     while (running) {
         frame_start = nowMicroseconds();
 
-#ifdef DJPLAYER_HAS_EVDEV
         // Process input events
         input::InputEvent raw;
         std::vector<input::ActionEvent> actions;
@@ -585,15 +612,15 @@ int main(int argc, char* argv[]) {
             ui.loading_track_path.clear();
         }
 
-    // Get deck state
-    domain::DeckStateSnapshot deck_state = deck.snapshot();
+        // Get deck state
+        domain::DeckStateSnapshot deck_state = deck.snapshot();
 
-    // Get waveform from decoder
-    analysis::WaveformPyramid pyramid = decoder.hasWaveformData()
-        ? decoder.getWaveformPyramid()
-        : analysis::WaveformPyramid{};  // Empty
+        // Get waveform from decoder
+        analysis::WaveformPyramid pyramid = decoder.hasWaveformData()
+            ? decoder.getWaveformPyramid()
+            : analysis::WaveformPyramid{};  // Empty
 
-#ifdef DJPLAYER_HAS_DRM
+#if DJPLAYER_HAS_DRM
         SoftwareRenderer renderer(display);
         Palette palette;
 
@@ -620,13 +647,13 @@ int main(int argc, char* argv[]) {
     }
 
     // Cleanup
-#ifdef DJPLAYER_HAS_ALSA
+#if DJPLAYER_HAS_ALSA
     audio.stop();
 #endif
-#ifdef DJPLAYER_HAS_EVDEV
+#if DJPLAYER_HAS_EVDEV
     input.shutdown();
 #endif
-#ifdef DJPLAYER_HAS_DRM
+#if DJPLAYER_HAS_DRM
     display.shutdown();
 #endif
     decoder.stop();
