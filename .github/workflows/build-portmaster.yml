@@ -64,7 +64,7 @@ jobs:
           # Copy binary to app folder
           cp build_arm64/djplayer_target portmaster/djplayer/djplayer
 
-          # control.txt inside app folder
+          # control.txt inside app folder (legacy PortMaster format)
           cat > portmaster/djplayer/control.txt << 'EOF'
           title=DJPlayer
           version=0.1.0
@@ -132,8 +132,55 @@ jobs:
           EOF
           chmod +x portmaster/djplayer/launch.sh
 
+          # Create PortMaster repository manifest (port.json) - required for TrimUI Brick Pro
+          cat > portmaster/port.json << 'EOF'
+          {
+              "version": 4,
+              "name": "djplayer-portmaster.zip",
+              "items": [
+                  "djplayer.sh",
+                  "djplayer"
+              ],
+              "items_opt": [],
+              "attr": {
+                  "title": "DJPlayer",
+                  "porter": ["Your Name"],
+                  "desc": "CDJ-3000 style DJ player for TrimUI Brick Pro",
+                  "desc_md": null,
+                  "inst": "Ready to run - place music files in /mnt/SDCARD/Music/",
+                  "inst_md": null,
+                  "genres": ["audio", "music"],
+                  "image": null,
+                  "rtr": true,
+                  "exp": false,
+                  "runtime": null,
+                  "min_glibc": "2.31",
+                  "reqs": [],
+                  "arch": ["aarch64"]
+              }
+          }
+          EOF
+
+          # Create gameinfo.xml for PortMaster compatibility
+          cat > portmaster/gameinfo.xml << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <gameinfo>
+              <title>DJPlayer</title>
+              <description>CDJ-3000 style DJ player for TrimUI Brick Pro</description>
+              <version>0.1.0</version>
+              <developer>Your Name</developer>
+              <genre>Audio/Music</genre>
+              <release_date>2024</release_date>
+              <platform>TrimUI Brick Pro</platform>
+              <players>1</players>
+              <rating>Everyone</rating>
+              <executable>djplayer.sh</executable>
+              <icon>djplayer/icon.png</icon>
+          </gameinfo>
+          EOF
+
           cd portmaster
-          zip -r djplayer-portmaster.zip djplayer/ djplayer.sh
+          zip -r djplayer-portmaster.zip djplayer/ djplayer.sh port.json gameinfo.xml
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
