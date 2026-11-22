@@ -13,6 +13,7 @@ struct AudioConfig {
     std::uint32_t sample_rate{48'000};
     std::uint16_t channel_count{2};
     std::uint16_t buffer_frames{256};
+    std::string device{"default"};  // ALSA device name (e.g., "hw:0,0")
 };
 
 struct AudioDeviceInfo {

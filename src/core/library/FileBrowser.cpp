@@ -155,6 +155,34 @@ void FileBrowser::moveCursor(int delta) {
     cursor_index_ = static_cast<std::size_t>(std::clamp(new_index, 0, max_index));
 }
 
+bool FileBrowser::selectNextAudio() {
+    if (entries_.empty()) return false;
+    std::size_t start = cursor_index_;
+    std::size_t i = (start + 1) % entries_.size();
+    while (i != start) {
+        if (entries_[i].isAudioFile()) {
+            cursor_index_ = i;
+            return true;
+        }
+        i = (i + 1) % entries_.size();
+    }
+    return false;
+}
+
+bool FileBrowser::selectPrevAudio() {
+    if (entries_.empty()) return false;
+    std::size_t start = cursor_index_;
+    std::size_t i = (start == 0) ? entries_.size() - 1 : start - 1;
+    while (i != start) {
+        if (entries_[i].isAudioFile()) {
+            cursor_index_ = i;
+            return true;
+        }
+        i = (i == 0) ? entries_.size() - 1 : i - 1;
+    }
+    return false;
+}
+
 void FileBrowser::setCursor(std::size_t index) {
     if (entries_.empty()) {
         cursor_index_ = 0;

@@ -44,6 +44,21 @@ domain::DeckStateSnapshot AudioEngine::readSnapshot() noexcept {
     return state_buffer_.read();
 }
 
+bool AudioEngine::pendingSeek(SeekRequest& out) const noexcept {
+    const std::uint32_t requested =
+        seek_generation_.load(std::memory_order_acquire);
+    if (requested == seek_ack_generation_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    out.generation = requested;
+    out.frame = seek_target_frame_.load(std::memory_order_relaxed);
+    return true;
+}
+
+void AudioEngine::acknowledgeSeek(std::uint32_t generation) noexcept {
+    seek_ack_generation_.store(generation, std::memory_order_release);
+}
+
 // Check if enough audio data is buffered to start playback (SPEC A1: <1s to playable)
 // Requires minimum prebuffer frames (2 seconds @ 48kHz) to ensure smooth start
 bool AudioEngine::isReadyToPlay() const noexcept {
@@ -66,12 +81,21 @@ void AudioEngine::renderCallback(void* user,
 }
 
 void AudioEngine::updatePitchShifter() noexcept {
+    if (deck_.isSeeking()) {
+        // Search is a plain resample; do not engage time-stretching.
+        pitch_shifter_.setPitchSemitones(0);
+        pitch_shifter_.setTempoRatio(1.0f, false);
+        return;
+    }
+    const double rate = deck_.effectivePlaybackRate();
     pitch_shifter_.setPitchSemitones(deck_.keyShiftSemitones());
-    pitch_shifter_.setTempoRatio(static_cast<float>(deck_.effectivePlaybackRate()), deck_.masterTempoEnabled());
+    pitch_shifter_.setTempoRatio(
+        static_cast<float>(std::max(0.0, rate)), deck_.masterTempoEnabled());
 }
 
 // Check if pitch shifting is needed (non-unity pitch ratio or master tempo with tempo != 1.0)
 [[nodiscard]] bool AudioEngine::needsPitchShifting() const noexcept {
+    if (deck_.isSeeking()) return false;
     if (deck_.keyShiftSemitones() != 0) return true;
     if (deck_.masterTempoEnabled() && std::abs(deck_.effectivePlaybackRate() - 1.0) > 1e-6) return true;
     return false;
@@ -88,6 +112,32 @@ void AudioEngine::render(float* interleaved_out, std::size_t frames) noexcept {
         deck_.processCommand(cmd);
     }
 
+    // 1b. Publish position discontinuities (seek, hot cue, beat jump, loop
+    // wrap, cue return) so the decoder can re-align its stream. Output stays
+    // muted until the decoder acknowledges, avoiding a burst of stale audio.
+    const std::uint32_t serial = deck_.seekSerial();
+    if (serial != last_deck_seek_serial_) {
+        last_deck_seek_serial_ = serial;
+        seek_target_frame_.store(
+            static_cast<std::uint64_t>(
+                std::max(0.0, std::round(deck_.currentFrame()))),
+            std::memory_order_relaxed);
+        seek_generation_.fetch_add(1, std::memory_order_release);
+        sub_frame_pos_ = 0.0;
+        last_sample_left_ = 0.0f;
+        last_sample_right_ = 0.0f;
+        std::memset(interleaved_out, 0, frames * 2 * sizeof(float));
+        state_buffer_.write(deck_.snapshot());
+        return;
+    }
+    if (seek_generation_.load(std::memory_order_acquire) !=
+        seek_ack_generation_.load(std::memory_order_acquire)) {
+        // Decoder has not re-aligned yet.
+        std::memset(interleaved_out, 0, frames * 2 * sizeof(float));
+        state_buffer_.write(deck_.snapshot());
+        return;
+    }
+
     // Update pitch shifter parameters if changed
     updatePitchShifter();
 
@@ -101,7 +151,20 @@ void AudioEngine::render(float* interleaved_out, std::size_t frames) noexcept {
         return;
     }
 
+    // Update seek acceleration (SPEC §7.5: SEARCH accelerates 1s→2s→4s... max 32x)
+    const double dt_seconds = static_cast<double>(frames) / 48000.0;
+    deck_.updateSeekSpeed(dt_seconds);
+
     const double rate = deck_.effectivePlaybackRate();
+    if (rate < 0.0) {
+        // Reverse search: move the playhead backwards and mute. Rendering
+        // audio backwards is out of scope for now; the decoder re-aligns when
+        // SEARCH is released (seekStop bumps the seek serial).
+        deck_.advancePlayheadSilent(rate * static_cast<double>(frames));
+        std::memset(interleaved_out, 0, frames * 2 * sizeof(float));
+        state_buffer_.write(deck_.snapshot());
+        return;
+    }
     if (rate <= 0.0) {
         std::memset(interleaved_out, 0, frames * 2 * sizeof(float));
         state_buffer_.write(deck_.snapshot());

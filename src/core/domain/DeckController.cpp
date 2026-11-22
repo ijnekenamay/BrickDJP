@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace djplayer::domain {
 
@@ -111,6 +112,37 @@ void DeckController::processCommand(const DeckCommand& cmd) {
         case DeckCommandType::MasterTempoToggle:
             masterTempoToggle();
             break;
+        // Search/Seek commands (SPEC §7.5)
+        case DeckCommandType::SeekFwd:
+            seekFwd();
+            break;
+        case DeckCommandType::SeekRev:
+            seekRev();
+            break;
+        case DeckCommandType::SeekStop:
+            seekStop();
+            break;
+        // Track search commands (SPEC §7.5)
+        case DeckCommandType::TrackNext:
+            trackNext();
+            break;
+        case DeckCommandType::TrackPrev:
+            trackPrev(cmd.timestamp_us);
+            break;
+        // Jog mode toggle (SPEC §7.6)
+        case DeckCommandType::JogModeToggle:
+            jogModeToggle();
+            break;
+        // Auto Cue (SPEC §7.8)
+        case DeckCommandType::AutoCueToggle:
+            autoCueToggle();
+            break;
+        case DeckCommandType::SetTrackLength:
+            setTrackLength(cmd.data.load_info.total_frames);
+            break;
+        case DeckCommandType::SetBeatFrames:
+            setBeatFrames(cmd.data.load_info.total_frames);
+            break;
         case DeckCommandType::None:
             break;
     }
@@ -143,6 +175,26 @@ void DeckController::unloadTrack() noexcept {
     hot_cues_.clearAll();
 }
 
+void DeckController::setTrackLength(std::uint64_t total_frames) noexcept {
+    if (total_frames == 0) {
+        return;
+    }
+    total_frames_ = total_frames;
+    if (cue_frame_ > total_frames_) {
+        cue_frame_ = total_frames_;
+    }
+    if (current_frame_ > static_cast<double>(total_frames_)) {
+        current_frame_ = static_cast<double>(total_frames_);
+    }
+    if (play_state_ == PlayState::StoppedAtEnd &&
+        current_frame_ < static_cast<double>(total_frames_)) {
+        // A previously "ended" placeholder length was too short; resume in the
+        // paused state rather than silently claiming the track is over.
+        play_state_ = PlayState::Paused;
+    }
+    updateCueStatus();
+}
+
 void DeckController::pressPlay() {
     if (play_state_ == PlayState::Empty || play_state_ == PlayState::Loading) {
         return;
@@ -160,6 +212,7 @@ void DeckController::pressPlay() {
         // Reached end of track in Single mode: restart from cue point (or 0) (DEK-006)
         current_frame_ = static_cast<double>(cue_frame_);
         play_state_ = PlayState::Playing;
+        ++seek_serial_;
     } else {
         // Ready, Paused, or CueStandby -> Playing
         play_state_ = PlayState::Playing;
@@ -184,6 +237,7 @@ void DeckController::pressCue() {
         // In playing state: return to cue point and stop (SPEC §7.7.1)
         current_frame_ = static_cast<double>(cue_frame_);
         play_state_ = PlayState::CueStandby;
+        ++seek_serial_;
     } else if (play_state_ == PlayState::CueStandby || play_state_ == PlayState::Ready) {
         // Stopped at cue point: start Cue Point Sampler while CUE is held down
         cue_sampler_ = CueSamplerState::Pressed;
@@ -201,6 +255,7 @@ void DeckController::releaseCue() {
         current_frame_ = static_cast<double>(cue_frame_);
         play_state_ = PlayState::CueStandby;
         cue_sampler_ = CueSamplerState::Inactive;
+        ++seek_serial_;
     }
     updateCueStatus();
 }
@@ -210,12 +265,27 @@ void DeckController::seekFrame(double target_frame) {
         return;
     }
 
-    current_frame_ = std::clamp(target_frame, 0.0, static_cast<double>(total_frames_));
+    const double clamped =
+        std::clamp(target_frame, 0.0, static_cast<double>(total_frames_));
+    const bool moved = std::abs(clamped - current_frame_) >= 0.5;
+    current_frame_ = clamped;
     if (current_frame_ >= static_cast<double>(total_frames_) &&
         play_state_ == PlayState::Playing) {
         play_state_ = PlayState::StoppedAtEnd;
         cue_sampler_ = CueSamplerState::Inactive;
     }
+    if (moved) {
+        ++seek_serial_;
+    }
+    updateCueStatus();
+}
+
+void DeckController::advancePlayheadSilent(double delta_frames) noexcept {
+    if (play_state_ == PlayState::Empty) {
+        return;
+    }
+    current_frame_ = std::clamp(current_frame_ + delta_frames, 0.0,
+                                static_cast<double>(total_frames_));
     updateCueStatus();
 }
 
@@ -312,6 +382,15 @@ double DeckController::effectivePlaybackRate() const noexcept {
     const double bend_factor =
         1.0 + (static_cast<double>(pitch_bend_) * (pitch_bend_range_percent_ / 100.0));
     const double effective = base_rate * std::max(0.0, bend_factor);
+
+    // Apply search/seek multiplier (SPEC §7.5: SEARCH ◀◀/▶▶ accelerates)
+    if (seek_fwd_active_) {
+        return effective * seek_speed_multiplier_;
+    }
+    if (seek_rev_active_) {
+        return -effective * seek_speed_multiplier_;  // Negative = rewind
+    }
+
     return effective;
 }
 
@@ -324,7 +403,18 @@ double DeckController::advanceFrames(double nominal_frames) {
     const double delta = nominal_frames * rate;
     current_frame_ += delta;
 
-    if (current_frame_ >= static_cast<double>(total_frames_)) {
+    // Loop playback: wrap at the OUT point back to the IN point. The audio
+    // engine notices the bumped seek serial and re-aligns the decoder stream.
+    const bool loop_active = loop_.state() == LoopState::Active;
+    const double loop_in = static_cast<double>(loop_.inPoint().frame);
+    const double loop_out = static_cast<double>(loop_.outPoint().frame);
+    if (loop_active && loop_.inPoint().valid && loop_.outPoint().valid &&
+        loop_out > loop_in && current_frame_ >= loop_out) {
+        const double length = loop_out - loop_in;
+        const double overflow = std::fmod(current_frame_ - loop_in, length);
+        current_frame_ = loop_in + std::max(0.0, overflow);
+        ++seek_serial_;
+    } else if (current_frame_ >= static_cast<double>(total_frames_)) {
         current_frame_ = static_cast<double>(total_frames_);
         play_state_ = PlayState::StoppedAtEnd;
         cue_sampler_ = CueSamplerState::Inactive;
@@ -611,6 +701,67 @@ void DeckController::keyShiftReset() {
 
 void DeckController::masterTempoToggle() {
     master_tempo_enabled_ = !master_tempo_enabled_;
+}
+
+// Search/Seek implementation (SPEC §7.5)
+void DeckController::seekFwd() {
+    if (play_state_ == PlayState::Empty) return;
+    seek_fwd_active_ = true;
+    seek_rev_active_ = false;
+    seek_speed_multiplier_ = 2.0;  // Start at 2x, will accelerate
+}
+
+void DeckController::seekRev() {
+    if (play_state_ == PlayState::Empty) return;
+    seek_rev_active_ = true;
+    seek_fwd_active_ = false;
+    seek_speed_multiplier_ = 2.0;  // Start at 2x, will accelerate
+}
+
+void DeckController::seekStop() {
+    const bool was_seeking = seek_fwd_active_ || seek_rev_active_;
+    seek_fwd_active_ = false;
+    seek_rev_active_ = false;
+    seek_speed_multiplier_ = 1.0;
+    if (was_seeking) {
+        // The decoder stream is still wherever search started; re-align it to
+        // the position the playhead reached while searching.
+        ++seek_serial_;
+    }
+}
+
+// Call from audio thread to accelerate search speed (SPEC: 1s→2s→4s... max 32x)
+void DeckController::updateSeekSpeed(double dt_seconds) {
+    if (seek_fwd_active_ || seek_rev_active_) {
+        seek_speed_multiplier_ = std::min(seek_speed_multiplier_ * (1.0 + dt_seconds * 2.0), 32.0);
+    }
+}
+
+// Track search implementation (SPEC §7.5)
+void DeckController::trackNext() {
+    if (track_change_cb_) {
+        track_change_cb_(true);  // true = next
+    }
+}
+
+void DeckController::trackPrev(int64_t timestamp_us) {
+    // Double-press within 500ms = previous track (SPEC §7.5)
+    bool is_double_press = (timestamp_us - last_track_prev_press_us_) < 500'000;
+    last_track_prev_press_us_ = timestamp_us;
+
+    if (track_change_cb_) {
+        track_change_cb_(is_double_press);  // true = next (but double-press means prev), false = current track to start
+    }
+}
+
+// Jog mode toggle (SPEC §7.6)
+void DeckController::jogModeToggle() {
+    jog_mode_ = !jog_mode_;
+}
+
+// Auto Cue (SPEC §7.8)
+void DeckController::autoCueToggle() {
+    auto_cue_enabled_ = !auto_cue_enabled_;
 }
 
 void DeckController::setKeyShiftSemitones(int8_t semitones) noexcept {

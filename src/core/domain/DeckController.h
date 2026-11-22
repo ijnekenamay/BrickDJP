@@ -6,6 +6,7 @@
 #include "core/domain/Loop.h"
 
 #include <cstdint>
+#include <functional>
 
 namespace djplayer::domain {
 
@@ -23,6 +24,10 @@ public:
                    std::uint64_t initial_cue = 0);
     void unloadTrack() noexcept;
 
+    // Update the real track length once the decoder has opened the file.
+    // Unlike loadTrack() this never resets the transport position or state.
+    void setTrackLength(std::uint64_t total_frames) noexcept;
+
     // Transport controls (SPEC §7.2, §7.7)
     void pressPlay();
     void pressCue();
@@ -30,6 +35,10 @@ public:
 
     // Direct seek / position update
     void seekFrame(double target_frame);
+
+    // Move the playhead without flagging a discontinuity (used by the audio
+    // engine for reverse search, where the decoder catches up on release).
+    void advancePlayheadSilent(double delta_frames) noexcept;
 
     // Jog / pitch bend control (SPEC §7.6)
     // bend: -1.0f (max down) to +1.0f (max up)
@@ -52,7 +61,10 @@ public:
     void clearAllHotCues() noexcept;
 
     // Beat grid for quantization (set by analysis)
-    void setBeatFrames(std::uint64_t beat_frames) noexcept { beat_frames_ = beat_frames; }
+    void setBeatFrames(std::uint64_t beat_frames) noexcept {
+        beat_frames_ = beat_frames;
+        loop_.setBeatFrames(beat_frames);
+    }
     [[nodiscard]] std::uint64_t beatFrames() const noexcept { return beat_frames_; }
 
     [[nodiscard]] const HotCueManager& hotCues() const noexcept { return hot_cues_; }
@@ -87,6 +99,29 @@ public:
     void keyShiftReset();
     void masterTempoToggle();
 
+    // Search/Seek commands (SPEC §7.5) - continuous seek while held
+    void seekFwd();
+    void seekRev();
+    void seekStop();
+    void updateSeekSpeed(double dt_seconds);  // Accelerate search speed
+    [[nodiscard]] bool isSeeking() const noexcept {
+        return seek_fwd_active_ || seek_rev_active_;
+    }
+
+    // Track search commands (SPEC §7.5) - requires callback to load next/prev track
+    using TrackChangeCallback = std::function<void(bool next)>;
+    void setTrackChangeCallback(TrackChangeCallback cb) noexcept { track_change_cb_ = std::move(cb); }
+    void trackNext();
+    void trackPrev(int64_t timestamp_us = 0);  // Double-press within 500ms = previous track
+
+    // Jog mode toggle (SPEC §7.6) - CDJ / Vinyl mode
+    void jogModeToggle();
+    [[nodiscard]] bool jogMode() const noexcept { return jog_mode_; }
+
+    // Auto Cue (SPEC §7.8)
+    void autoCueToggle();
+    [[nodiscard]] bool autoCueEnabled() const noexcept { return auto_cue_enabled_; }
+
     [[nodiscard]] int8_t keyShiftSemitones() const noexcept { return key_shift_semitones_; }
     [[nodiscard]] bool masterTempoEnabled() const noexcept { return master_tempo_enabled_; }
     void setKeyShiftSemitones(int8_t semitones) noexcept;
@@ -110,6 +145,11 @@ public:
     [[nodiscard]] bool isTempoReset() const noexcept { return tempo_reset_; }
     [[nodiscard]] double effectivePlaybackRate() const noexcept;
     [[nodiscard]] DeckStateSnapshot snapshot() const noexcept;
+
+    // Monotonic counter bumped on every playhead discontinuity (seek, cue
+    // return, hot cue call, beat jump, loop wrap). The audio engine watches
+    // this and asks the decoder to re-align its stream.
+    [[nodiscard]] std::uint32_t seekSerial() const noexcept { return seek_serial_; }
 
     // Helper: returns step size for the current tempo range
     [[nodiscard]] double tempoStepSize() const noexcept;
@@ -149,6 +189,22 @@ private:
     // Key Shift / Master Tempo
     int8_t key_shift_semitones_{0};       // Range: -7 to +7
     bool master_tempo_enabled_{true};     // Default ON (SPEC §7.6.1)
+
+    // Search/Seek state
+    bool seek_fwd_active_{false};
+    bool seek_rev_active_{false};
+    double seek_speed_multiplier_{1.0};  // 1.0 = normal, >1 = fast forward, <0 = rewind
+    std::uint32_t seek_serial_{0};       // Bumped on playhead discontinuities
+
+    // Jog mode (CDJ / Vinyl)
+    bool jog_mode_{false};                // false = CDJ, true = Vinyl
+
+    // Auto Cue
+    bool auto_cue_enabled_{true};         // Default ON (SPEC §7.8)
+
+    // Track change callback (for TrackNext/TrackPrev)
+    TrackChangeCallback track_change_cb_;
+    int64_t last_track_prev_press_us_{0};  // For double-press detection
 };
 
 }  // namespace djplayer::domain

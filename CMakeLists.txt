@@ -106,6 +106,7 @@ add_library(
     src/core/settings/Settings.cpp
     src/core/settings/SettingsStore.cpp
     src/core/util/Json.cpp
+    src/ui/BitmapFont.cpp
 )
 target_include_directories(
     djplayer_core

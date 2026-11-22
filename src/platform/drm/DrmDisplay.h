@@ -8,12 +8,14 @@ namespace djplayer::platform {
 
 // DRM/KMS display backend for TrimUI Brick Pro (720x480)
 // Uses direct framebuffer access via /dev/dri/card0
+// Falls back to /dev/fb0 on systems without KMS (e.g., NX REDUX)
 
 struct DrmDisplayConfig {
-    uint32_t width = 720;
-    uint32_t height = 480;
+    uint32_t width = 1024;
+    uint32_t height = 768;
     uint32_t format = 0x34325258;  // XR24 (XRGB8888)
     int device_index = 0;  // /dev/dri/card0
+    bool try_fbdev_fallback = true;  // Try /dev/fb0 if DRM fails
 };
 
 struct DrmBuffer {
@@ -72,6 +74,16 @@ private:
     // Software buffer fallback (when dumb buffers not supported)
     uint8_t* software_buffer_ = nullptr;
     size_t software_buffer_size_ = 0;
+
+    // Framebuffer fallback (/dev/fb0)
+    int fb_fd_ = -1;
+    void* fb_mmap_ = nullptr;
+    size_t fb_size_ = 0;
+    uint32_t fb_pitch_ = 0;
+    uint32_t fb_width_ = 0;
+    uint32_t fb_height_ = 0;
+    uint32_t fb_bpp_ = 32;
+    bool fb_mode_ = false;
 };
 
 }  // namespace djplayer::platform

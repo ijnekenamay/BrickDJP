@@ -43,6 +43,14 @@ void DecoderWorker::stop() {
 void DecoderWorker::run() {
     // Main worker loop
     while (running_.load(std::memory_order_relaxed)) {
+        // Re-align the decoder stream when the audio thread reports a playhead
+        // discontinuity (seek, hot cue, beat jump, loop wrap, cue return).
+        audio::AudioEngine::SeekRequest seek_request;
+        while (engine_.pendingSeek(seek_request)) {
+            seekToFrame(seek_request.frame);
+            engine_.acknowledgeSeek(seek_request.generation);
+        }
+
         DecoderCommand cmd;
         if (command_queue_.tryPop(cmd)) {
             processCommand(cmd);
@@ -191,6 +199,19 @@ void DecoderWorker::handleLoadTrack(const DecoderCommand& cmd) {
     resampler_.configure(info.sample_rate, info.channel_count,
                          audio::kEngineSampleRate, audio::kChannelCount);
 
+    // Publish the real track length in engine frames (48 kHz) so the deck can
+    // report accurate elapsed/remaining time and stop at the true end.
+    const std::uint64_t engine_frames =
+        info.sample_rate > 0
+            ? static_cast<std::uint64_t>(
+                  (static_cast<double>(info.total_frames) *
+                   static_cast<double>(audio::kEngineSampleRate)) /
+                  static_cast<double>(info.sample_rate))
+            : 0;
+    track_engine_frames_.store(engine_frames, std::memory_order_release);
+    track_beat_frames_.store(0, std::memory_order_release);
+    load_id_.fetch_add(1, std::memory_order_release);
+
     // Clear waveform pyramid for new track
     {
         std::lock_guard<std::mutex> lock(pyramid_mutex_);
@@ -228,6 +249,10 @@ void DecoderWorker::handleLoadTrack(const DecoderCommand& cmd) {
 }
 
 void DecoderWorker::handleSeek(const DecoderCommand& cmd) {
+    seekToFrame(cmd.data.seek_frame);
+}
+
+void DecoderWorker::seekToFrame(std::uint64_t target_frame) {
     if (!decoder_ || !decoder_->isOpen()) {
         return;
     }
@@ -235,11 +260,16 @@ void DecoderWorker::handleSeek(const DecoderCommand& cmd) {
     stats_.is_seeking.store(true, std::memory_order_relaxed);
 
     // Seek in decoder
-    if (decoder_->seekFrame(cmd.data.seek_frame)) {
+    if (decoder_->seekFrame(target_frame)) {
         // Clear ring buffer and reset resampler state
         engine_.clearPcm();
         resampler_.reset();
         stats_.seek_count.fetch_add(1, std::memory_order_relaxed);
+
+        // A seek can happen during the initial head-priority decode. Treat the
+        // head as ready so the normal streaming path resumes from the target.
+        head_frames_written_.store(kHeadDecodeFrames, std::memory_order_relaxed);
+        head_ready_.store(true, std::memory_order_relaxed);
     }
 
     stats_.is_seeking.store(false, std::memory_order_relaxed);
@@ -344,10 +374,13 @@ void DecoderWorker::analyzeBeatGrid() {
         beat_grid_ = std::move(grid);
         beat_grid_ready_.store(true, std::memory_order_relaxed);
 
-        // Set beat frames on deck controller for quantization
+        // Set beat frames for quantization (published to the UI thread, which
+        // forwards it to the deck as a DeckCommand; the decode thread must not
+        // touch the deck controller directly).
         if (beat_grid_->valid && beat_grid_->bpm > 0.0) {
-            const std::uint64_t beat_frames = beat_grid_->framesPerBeat(full_pcm_sample_rate_);
-            engine_.deckController().setBeatFrames(beat_frames);
+            const std::uint64_t beat_frames =
+                beat_grid_->framesPerBeat(full_pcm_sample_rate_);
+            track_beat_frames_.store(beat_frames, std::memory_order_release);
         }
     }
 

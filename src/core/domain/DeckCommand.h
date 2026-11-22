@@ -19,6 +19,17 @@ enum class DeckCommandType : std::uint8_t {
     PitchBend,
     LoadTrack,
     UnloadTrack,
+    // Search/Seek commands (SPEC §7.5)
+    SeekFwd,        // Fast forward while held (SEARCH ▶▶)
+    SeekRev,        // Fast rewind while held (SEARCH ◀◀)
+    SeekStop,       // Stop search
+    // Track search commands (SPEC §7.5)
+    TrackNext,      // Next track (TRACK SEARCH ▶▶)
+    TrackPrev,      // Previous track (TRACK SEARCH ◀◀)
+    // Jog mode toggle (SPEC §7.6)
+    JogModeToggle,  // CDJ / Vinyl mode
+    // Auto Cue (SPEC §7.8)
+    AutoCueToggle,  // Toggle Auto Cue
     // Hot Cue commands
     HotCueSet,      // Set hot cue at current position
     HotCueCall,     // Jump to hot cue (play from there)
@@ -45,6 +56,9 @@ enum class DeckCommandType : std::uint8_t {
     KeyShiftDown,   // Shift key down by 1 semitone
     KeyShiftReset,  // Reset key shift to 0
     MasterTempoToggle, // Toggle Master Tempo (key correction on tempo change)
+    // Stream metadata (set by the decode thread via the UI thread)
+    SetTrackLength, // Update the real track length after the decoder opens it
+    SetBeatFrames,  // Publish the analysed frames-per-beat to the deck
 };
 
 // Trivially copyable transport command for SPSC queue communication (ARC-003, ARC-010).
@@ -277,6 +291,78 @@ struct DeckCommand {
         DeckCommand cmd;
         cmd.type = DeckCommandType::MasterTempoToggle;
         cmd.timestamp_us = timestamp_us;
+        return cmd;
+    }
+
+    // Search/Seek commands (SPEC §7.5)
+    static DeckCommand seekFwd(std::int64_t timestamp_us = 0) noexcept {
+        DeckCommand cmd;
+        cmd.type = DeckCommandType::SeekFwd;
+        cmd.timestamp_us = timestamp_us;
+        return cmd;
+    }
+
+    static DeckCommand seekRev(std::int64_t timestamp_us = 0) noexcept {
+        DeckCommand cmd;
+        cmd.type = DeckCommandType::SeekRev;
+        cmd.timestamp_us = timestamp_us;
+        return cmd;
+    }
+
+    static DeckCommand seekStop(std::int64_t timestamp_us = 0) noexcept {
+        DeckCommand cmd;
+        cmd.type = DeckCommandType::SeekStop;
+        cmd.timestamp_us = timestamp_us;
+        return cmd;
+    }
+
+    // Track search commands (SPEC §7.5)
+    static DeckCommand trackNext(std::int64_t timestamp_us = 0) noexcept {
+        DeckCommand cmd;
+        cmd.type = DeckCommandType::TrackNext;
+        cmd.timestamp_us = timestamp_us;
+        return cmd;
+    }
+
+    static DeckCommand trackPrev(std::int64_t timestamp_us = 0) noexcept {
+        DeckCommand cmd;
+        cmd.type = DeckCommandType::TrackPrev;
+        cmd.timestamp_us = timestamp_us;
+        return cmd;
+    }
+
+    // Jog mode toggle (SPEC §7.6)
+    static DeckCommand jogModeToggle(std::int64_t timestamp_us = 0) noexcept {
+        DeckCommand cmd;
+        cmd.type = DeckCommandType::JogModeToggle;
+        cmd.timestamp_us = timestamp_us;
+        return cmd;
+    }
+
+    // Auto Cue (SPEC §7.8)
+    static DeckCommand autoCueToggle(std::int64_t timestamp_us = 0) noexcept {
+        DeckCommand cmd;
+        cmd.type = DeckCommandType::AutoCueToggle;
+        cmd.timestamp_us = timestamp_us;
+        return cmd;
+    }
+
+    // Stream metadata
+    static DeckCommand setTrackLength(std::uint64_t total_frames,
+                                      std::int64_t timestamp_us = 0) noexcept {
+        DeckCommand cmd;
+        cmd.type = DeckCommandType::SetTrackLength;
+        cmd.timestamp_us = timestamp_us;
+        cmd.data.load_info.total_frames = total_frames;
+        return cmd;
+    }
+
+    static DeckCommand setBeatFrames(std::uint64_t beat_frames,
+                                     std::int64_t timestamp_us = 0) noexcept {
+        DeckCommand cmd;
+        cmd.type = DeckCommandType::SetBeatFrames;
+        cmd.timestamp_us = timestamp_us;
+        cmd.data.load_info.total_frames = beat_frames;
         return cmd;
     }
 };

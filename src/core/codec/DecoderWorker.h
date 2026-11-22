@@ -125,6 +125,18 @@ public:
     // Check if head-priority decode is complete (minimum prebuffer ready)
     [[nodiscard]] bool isHeadReady() const noexcept { return head_ready_.load(std::memory_order_relaxed); }
 
+    // Stream metadata published by the decode thread, consumed by the UI
+    // thread (lock-free) and forwarded to the deck as DeckCommands.
+    [[nodiscard]] std::uint64_t loadId() const noexcept {
+        return load_id_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] std::uint64_t trackEngineFrames() const noexcept {
+        return track_engine_frames_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] std::uint64_t trackBeatFrames() const noexcept {
+        return track_beat_frames_.load(std::memory_order_acquire);
+    }
+
     // Get a thread-safe copy of the waveform pyramid for UI rendering
     // Call from UI thread; blocks briefly to copy pyramid data.
     analysis::WaveformPyramid getWaveformPyramid() const;
@@ -137,6 +149,7 @@ private:
     void processCommand(const DecoderCommand& cmd);
     void handleLoadTrack(const DecoderCommand& cmd);
     void handleSeek(const DecoderCommand& cmd);
+    void seekToFrame(std::uint64_t target_frame);
     void handleStop();
     void handleSetGain(float gain_db);
     void decodeLoop();
@@ -156,6 +169,11 @@ private:
     std::uint64_t current_track_frames_{0};
     std::uint32_t current_sample_rate_{48000};
     float output_gain_linear_{0.501187f};  // -6 dB default
+
+    // Metadata published to the UI thread (single writer: decode thread).
+    std::atomic<std::uint64_t> load_id_{0};
+    std::atomic<std::uint64_t> track_engine_frames_{0};
+    std::atomic<std::uint64_t> track_beat_frames_{0};
 
     DecoderStats stats_;
     std::vector<float> decode_buffer_;

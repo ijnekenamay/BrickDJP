@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <atomic>
 #include <memory>
 
 namespace djplayer::audio {
@@ -44,6 +45,19 @@ public:
     // Called by UI thread (lock-free, wait-free)
     domain::DeckStateSnapshot readSnapshot() noexcept;
 
+    // Seek hand-off between the audio thread and the decoder thread.
+    // The audio thread publishes a target frame whenever the deck reports a
+    // playhead discontinuity; the decoder thread re-aligns its stream and
+    // acknowledges. Audio is muted until the acknowledgement arrives.
+    struct SeekRequest {
+        std::uint32_t generation{0};
+        std::uint64_t frame{0};
+    };
+
+    // Called by the decoder thread.
+    [[nodiscard]] bool pendingSeek(SeekRequest& out) const noexcept;
+    void acknowledgeSeek(std::uint32_t generation) noexcept;
+
     // Check if enough audio data is buffered to start playback (SPEC A1)
     [[nodiscard]] bool isReadyToPlay() const noexcept;
 
@@ -71,7 +85,12 @@ private:
 
     float output_gain_linear_{0.501187f};  // -6 dB
     float current_fade_gain_{0.0f};        // 0.0f (silence) to 1.0f (full)
-    bool was_playing_{false};
+
+    // Seek hand-off (audio thread -> decoder thread). Single writer each.
+    std::atomic<std::uint32_t> seek_generation_{0};
+    std::atomic<std::uint32_t> seek_ack_generation_{0};
+    std::atomic<std::uint64_t> seek_target_frame_{0};
+    std::uint32_t last_deck_seek_serial_{0};
 
     // Fractional resampling state for variable-speed playback
     double sub_frame_pos_{0.0};

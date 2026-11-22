@@ -110,6 +110,10 @@ public:
     [[nodiscard]] std::size_t currentDepth() const noexcept { return current_depth_; }
     [[nodiscard]] const FileEntry* selectedEntry() const noexcept;
 
+    // Track navigation: select next/previous audio file (for TrackNext/TrackPrev)
+    bool selectNextAudio();
+    bool selectPrevAudio();
+
     // Checks whether a filename represents a supported audio extension.
     [[nodiscard]] static bool isSupportedAudioExtension(std::string_view filename) noexcept;
 
