@@ -28,6 +28,15 @@ bool isAudioFile(const std::filesystem::path& path) {
 
 } // namespace
 
+void reportLoadFailure(AppState& app, const std::string& reason,
+                       const std::filesystem::path& path) {
+    app.loadFailure = reason;
+    app.loadFailureUntilMs = SDL_GetTicks() + kLoadFailureMs;
+    if (app.loadFailureUntilMs == 0) app.loadFailureUntilMs = 1;
+    app.status = "LOAD FAILED - CURRENT TRACK CONTINUES";
+    SDL_Log("LOAD: rejected reason=\"%s\" file=%s", reason.c_str(), path.u8string().c_str());
+}
+
 void flushBpm(AppState& app) {
     if (!app.bpmModel.dirty || app.bpmCacheDirectory.empty() || app.trackPath.empty()) return;
     const auto file = bpmCachePath(app.bpmCacheDirectory, app.trackPath);
@@ -50,12 +59,12 @@ void flushBpm(AppState& app) {
 
 bool loadTrack(AppState& app, const std::filesystem::path& path) {
     if (!isAudioFile(path)) {
-        app.error = "SUPPORTED FORMATS: WAV / MP3 / FLAC / M4A / AAC";
+        reportLoadFailure(app, "UNSUPPORTED FORMAT", path);
         return false;
     }
     uint64_t requestId = 0;
     if (!app.decoder.load(path, requestId)) {
-        app.error = "DECODE THREAD IS NOT RUNNING";
+        reportLoadFailure(app, "DECODE THREAD IS NOT RUNNING", path);
         return false;
     }
 
@@ -101,9 +110,14 @@ void updateTrackLoader(AppState& app) {
         }
     }
 
+    // While a load is pending the old track stays on screen; the new waveform is
+    // taken only when the load commits.
+    const auto takeWaveformIfIdle = [&app]() {
+        if (app.pendingLoadRequestId == 0) app.decoder.takeWaveform(app.waveform);
+    };
     TrackLoadResult result;
     if (!app.decoder.takeResult(result)) {
-        app.decoder.takeWaveform(app.waveform);
+        takeWaveformIfIdle();
         return;
     }
     if (result.requestId == 0) {
@@ -111,21 +125,20 @@ void updateTrackLoader(AppState& app) {
             app.error = std::move(result.error);
             if (app.pendingLoadRequestId == 0) app.status = "PLAYBACK ERROR";
         }
-        app.decoder.takeWaveform(app.waveform);
+        takeWaveformIfIdle();
         return;
     }
     if (result.requestId != app.pendingLoadRequestId ||
         app.pendingLoadRequestId == 0) {
-        app.decoder.takeWaveform(app.waveform);
+        takeWaveformIfIdle();
         return;
     }
 
     if (!result.error.empty()) {
-        app.error = std::move(result.error);
-        app.status = "LOAD FAILED - CURRENT TRACK CONTINUES";
+        const std::filesystem::path failed = app.pendingTrackPath;
         app.pendingTrackPath.clear();
         app.pendingLoadRequestId = 0;
-        app.decoder.takeWaveform(app.waveform);
+        reportLoadFailure(app, result.error, failed);
         return;
     }
 

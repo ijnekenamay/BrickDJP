@@ -35,6 +35,8 @@ public:
                                 std::string& error) = 0;
     virtual bool seek(uint64_t frame) = 0;
     virtual const AudioFormat& format() const noexcept = 0;
+    // Short diagnostic text (container layout, codec parameters) for the load log.
+    virtual std::string describe() const { return {}; }
 };
 
 std::unique_ptr<AudioDecoder> createAudioDecoder(const std::filesystem::path& path);

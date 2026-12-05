@@ -39,6 +39,9 @@ struct AppState {
     uint64_t pendingLoadRequestId = 0;
     std::string trackName;
     std::string error;
+    // Reason code of the last failed load (e.g. "M4A: NO MOOV"), shown for 3 s.
+    std::string loadFailure;
+    uint32_t loadFailureUntilMs = 0;
     std::string status = "READY - LOAD A TRACK";
     double bpm = 0.0;
     double originalBpm = 0.0;

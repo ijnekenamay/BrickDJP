@@ -257,8 +257,15 @@ constexpr SDL_GameControllerButton kPrintedB =
     kSwapAB ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B;
 // Assumed Function modifier on the Brick (fine tempo); adjust here if needed.
 constexpr SDL_GameControllerButton kFunctionButton = SDL_CONTROLLER_BUTTON_GUIDE;
-// Tap-tempo button (R3, right stick click). Unused by any other control.
-constexpr SDL_GameControllerButton kTapButton = SDL_CONTROLLER_BUTTON_RIGHTSTICK;
+// Printed X / Y follow the same diagonal swap as A / B on Nintendo-style layouts.
+constexpr bool kSwapXY = kSwapAB;
+constexpr SDL_GameControllerButton kPrintedX =
+    kSwapXY ? SDL_CONTROLLER_BUTTON_Y : SDL_CONTROLLER_BUTTON_X;
+constexpr SDL_GameControllerButton kPrintedY =
+    kSwapXY ? SDL_CONTROLLER_BUTTON_X : SDL_CONTROLLER_BUTTON_Y;
+// Tap-tempo is printed X (the most used deck action); the Hot Cue page moved to R3.
+constexpr SDL_GameControllerButton kTapButton = kPrintedX;
+constexpr SDL_GameControllerButton kHotCuePageButton = SDL_CONTROLLER_BUTTON_RIGHTSTICK;
 
 int tempoDirection(bool up) { return (up == kDpadUpRaisesTempo) ? 1 : -1; }
 
@@ -486,9 +493,9 @@ void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool
         // Select + button: BPM +-0.1 / grid +-10 ms.
         const bool coarse = !app.functionDown;
         bool handled = true;
-        if (!coarse && button == SDL_CONTROLLER_BUTTON_X) {
+        if (!coarse && button == kPrintedX) {
             if (requireBpm(app)) editBpm(app, app.bpmModel.scale(2.0), "BPM x2");
-        } else if (!coarse && button == SDL_CONTROLLER_BUTTON_Y) {
+        } else if (!coarse && button == kPrintedY) {
             if (requireBpm(app)) editBpm(app, app.bpmModel.scale(0.5), "BPM /2");
         } else if (!coarse && button == kPrintedB) {
             if (requireBpm(app)) startBpmClearHold(app);
@@ -533,8 +540,8 @@ void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool
     }
     if (button == kPrintedA) togglePlay(app);
     else if (button == kPrintedB) startCuePreview(app);
-    else if (button == SDL_CONTROLLER_BUTTON_X) app.hotCuePage = 1 - app.hotCuePage;
-    else if (button == SDL_CONTROLLER_BUTTON_Y) toggleQuantize(app);
+    else if (button == kHotCuePageButton) app.hotCuePage = 1 - app.hotCuePage;
+    else if (button == kPrintedY) toggleQuantize(app);
     else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) startDpadHold(app, true);
     else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) startDpadHold(app, false);
     else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) beatJump(app, -1);

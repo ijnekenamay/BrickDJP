@@ -608,20 +608,30 @@ void DecodeThread::run() {
             result.requestId = request->requestId;
             result.generation = audio_.generation();
             result.format = audioFormatName(request->path);
+            SDL_Log("LOAD: request id=%llu format=%s file=%s",
+                    static_cast<unsigned long long>(request->requestId),
+                    result.format.c_str(), request->path.u8string().c_str());
             std::unique_ptr<AudioDecoder> candidate = createAudioDecoder(request->path);
-            if (!candidate || !candidate->open(request->path, result.error)) {
-                if (result.error.empty()) result.error = "UNSUPPORTED AUDIO FORMAT";
-                SDL_Log("LOAD: open failed: %s", result.error.c_str());
+            // Nothing is replaced before every step below has passed, so a failed
+            // load leaves the playing track, its waveform and its state untouched.
+            const auto failLoad = [&](const std::string& reason) {
+                result.error = reason;
+                SDL_Log("LOAD: FAILED reason=\"%s\" %s", reason.c_str(),
+                        candidate ? candidate->describe().c_str() : "no decoder");
                 publishResult(std::move(result));
+            };
+            if (!candidate || !candidate->open(request->path, result.error)) {
+                failLoad(result.error.empty() ? std::string("UNSUPPORTED AUDIO FORMAT")
+                                              : result.error);
                 continue;
             }
             logStage("open");
+            SDL_Log("LOAD: open ok %s", candidate->describe().c_str());
 
             const AudioFormat candidateFormat = candidate->format();
             if (!isValidAudioFormat(candidateFormat.sampleRate, candidateFormat.channels,
                                     candidateFormat.frames)) {
-                result.error = "TRACK INVALID";
-                publishResult(std::move(result));
+                failLoad("TRACK INVALID");
                 continue;
             }
             if (wouldExceedResidentLimit(kLoadReserveBytes)) {
@@ -630,18 +640,39 @@ void DecodeThread::run() {
                         static_cast<unsigned long long>(status.rssKiB),
                         static_cast<unsigned long long>(kLoadReserveBytes / 1024),
                         static_cast<unsigned long long>(kResidentLimitBytes / 1024));
-                result.error = "NOT ENOUGH MEMORY TO LOAD TRACK";
-                publishResult(std::move(result));
+                failLoad("NOT ENOUGH MEMORY TO LOAD TRACK");
                 continue;
             }
             logStage("probe");
+            {
+                // Prove the candidate decodes and seeks before anything is replaced.
+                const uint64_t wanted = std::min<uint64_t>(kInputBlockFrames,
+                                                           candidateFormat.frames);
+                std::string probeError;
+                bool playable =
+                    candidate->readFrames(input.data(), wanted, probeError) > 0 &&
+                    probeError.empty();
+                if (!playable) {
+                    const uint64_t middle = candidateFormat.frames / 2;
+                    std::string middleError;
+                    playable = candidate->seek(middle) &&
+                        candidate->readFrames(input.data(),
+                            std::min<uint64_t>(wanted, candidateFormat.frames - middle),
+                            middleError) > 0 &&
+                        middleError.empty();
+                }
+                if (!playable || !candidate->seek(0)) {
+                    failLoad(result.format + ": DECODE FAILED");
+                    continue;
+                }
+            }
+            logStage("probe-decode");
             SDL_AudioStream* candidateStream = SDL_NewAudioStream(
                 AUDIO_S16SYS, static_cast<Uint8>(candidateFormat.channels),
                 static_cast<int>(candidateFormat.sampleRate), AUDIO_S16SYS, 2,
                 static_cast<int>(kOutputRate));
             if (!candidateStream) {
-                result.error = std::string("AUDIO CONVERTER INIT FAILED: ") + SDL_GetError();
-                publishResult(std::move(result));
+                failLoad(std::string("AUDIO CONVERTER INIT FAILED: ") + SDL_GetError());
                 continue;
             }
 

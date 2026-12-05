@@ -219,6 +219,31 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         FIXTURES_REQUIRED m4a_fixtures
     )
+    add_executable(brickdjp_load_tx_test
+        tests/TrackLoadTransactionTest.cpp
+        src/audio/AudioEngine.cpp
+        src/core/MemoryBudget.cpp
+        src/core/TrackLoader.cpp
+        src/core/BpmStore.cpp
+        src/decode/DecodeThread.cpp
+        src/decode/DetailAnalyzer.cpp
+        src/decode/DecoderFactory.cpp
+        src/decode/FlacDecoder.cpp
+        src/decode/Mp3Decoder.cpp
+        src/decode/M4aDecoder.cpp
+        src/decode/WavDecoder.cpp
+    )
+    target_include_directories(brickdjp_load_tx_test PRIVATE src third_party/dr_libs)
+    target_link_libraries(brickdjp_load_tx_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
+        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET}
+        Threads::Threads SoundTouch)
+    target_compile_options(brickdjp_load_tx_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME brickdjp_load_transaction
+        COMMAND brickdjp_load_tx_test "${CMAKE_CURRENT_BINARY_DIR}/test-fixtures")
+    set_tests_properties(brickdjp_load_transaction PROPERTIES
+        ENVIRONMENT "SDL_AUDIODRIVER=dummy"
+        FIXTURES_REQUIRED m4a_fixtures
+    )
     add_executable(brickdjp_theme_test tests/ThemeTest.cpp)
     target_include_directories(brickdjp_theme_test PRIVATE src)
     add_test(NAME brickdjp_themes COMMAND brickdjp_theme_test)

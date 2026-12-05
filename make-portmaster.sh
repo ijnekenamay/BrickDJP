@@ -165,7 +165,7 @@ adds it as \`UserdataMusic\` in the browser. Session state is saved under
 \`brickdjp/conf/\`. Hold controller Start + Select for 1.5 seconds to quit.
 Select cycles the tempo range (±6, ±10, ±16, WIDE); the last range is restored.
 Function+Start / Function+Select switch the UI theme (12 themes, saved).
-BPM is set by tapping R3 (not auto-detected; unset tracks show "----"). Function+X / Y
+BPM is set by tapping X (not auto-detected; unset tracks show "----"). Function+X / Y
 = BPM x2 / ÷2, Function+L / R = BPM ±0.01, Select+L / R = BPM ±0.1,
 Function+D-pad Left / Right = grid ±1 ms, Select+D-pad Left / Right = grid ±10 ms,
 Function+B held 1 s = clear BPM. BPM is stored per track in \`conf/bpm-cache/\`.

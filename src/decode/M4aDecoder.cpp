@@ -91,6 +91,7 @@ struct Parsed {
     uint64_t editDuration = 0;
     uint64_t mediaTimescale = 0;
     uint64_t movieTimescale = 0;
+    const char* error = nullptr;  // reason code shown to the user when parsing fails
 };
 
 struct Box {
@@ -258,10 +259,18 @@ ParseResult parseMp4(FileReader& reader, Parsed& parsed) {
     MP4D_demux_t mp4;
     std::memset(&mp4, 0, sizeof(mp4));
     if (!MP4D_open(&mp4, readCallback, &reader, static_cast<int64_t>(reader.size()))) {
-        return moovHasTag(reader, "alac") ? ParseResult::Unsupported
-                                           : ParseResult::Invalid;
+        Box moov;
+        if (moovHasTag(reader, "alac")) {
+            parsed.error = "M4A: UNSUPPORTED CODEC";
+            return ParseResult::Unsupported;
+        }
+        const bool hasMoov = findChild(reader, 0, reader.size(),
+                                       fourcc('m', 'o', 'o', 'v'), 0, moov);
+        parsed.error = hasMoov ? "M4A: BAD MOOV" : "M4A: NO MOOV";
+        return ParseResult::Invalid;
     }
     ParseResult result = ParseResult::Unsupported;
+    parsed.error = "M4A: NO AUDIO TRACK";
     const unsigned tracks = std::min(mp4.track_count, 64u);
     for (unsigned t = 0; t < tracks; ++t) {
         const MP4D_track_t& track = mp4.track[t];
@@ -271,11 +280,17 @@ ParseResult parseMp4(FileReader& reader, Parsed& parsed) {
                           (track.object_type_indication >= 0x66 &&
                            track.object_type_indication <= 0x68));
         if (!aac) {
+            parsed.error = "M4A: UNSUPPORTED CODEC";
             result = ParseResult::Unsupported;
             break;
         }
-        if (track.dsi == nullptr || track.dsi_bytes == 0 || track.dsi_bytes > 256 ||
-            track.sample_count == 0) {
+        if (track.dsi == nullptr || track.dsi_bytes == 0 || track.dsi_bytes > 256) {
+            parsed.error = "M4A: BAD CODEC CONFIG";
+            result = ParseResult::Invalid;
+            break;
+        }
+        if (track.sample_count == 0) {
+            parsed.error = "M4A: NO SAMPLES";
             result = ParseResult::Invalid;
             break;
         }
@@ -288,6 +303,7 @@ ParseResult parseMp4(FileReader& reader, Parsed& parsed) {
         parsed.movieTimescale = mp4.timescale;
         parsed.offsets.reserve(track.sample_count);
         parsed.sizes.reserve(track.sample_count);
+        std::size_t badUnits = 0;
         for (unsigned i = 0; i < track.sample_count; ++i) {
             unsigned bytes = 0, dts = 0, pts = 0, duration = 0;
             int sync = 0;
@@ -298,9 +314,16 @@ ParseResult parseMp4(FileReader& reader, Parsed& parsed) {
                                bytes <= reader.size() - static_cast<uint64_t>(offset);
             parsed.offsets.push_back(valid ? static_cast<uint64_t>(offset) : 0);
             parsed.sizes.push_back(valid ? bytes : 0);
+            if (!valid) ++badUnits;
         }
-        result = ParseResult::Ok;
         MP4D_close(&mp4);
+        if (badUnits > parsed.offsets.size() / 2) {
+            // The sample table points outside the file: an incomplete download or copy.
+            parsed.error = "M4A: FILE TRUNCATED";
+            return ParseResult::Invalid;
+        }
+        parsed.error = nullptr;
+        result = ParseResult::Ok;
 
         Box moov;
         if (findChild(reader, 0, reader.size(), fourcc('m', 'o', 'o', 'v'), 0, moov)) {
@@ -368,11 +391,17 @@ ParseResult parseAdts(FileReader& reader, Parsed& parsed) {
         parsed.sizes.push_back(h.frameLength - h.headerLength);
         position += h.frameLength;
     }
-    if (parsed.offsets.empty()) return ParseResult::Invalid;
+    if (parsed.offsets.empty()) {
+        parsed.error = "AAC: NO FRAMES";
+        return ParseResult::Invalid;
+    }
     if (parsed.offsets.size() >= kMaxAacUnits && position < size) {
         return ParseResult::TooLarge;
     }
-    if (first.channelConfig == 0) return ParseResult::Unsupported;
+    if (first.channelConfig == 0) {
+        parsed.error = "AAC: UNSUPPORTED CHANNELS";
+        return ParseResult::Unsupported;
+    }
     static const uint8_t kObject[] = {1, 2, 3, 4};
     // AudioSpecificConfig: objectType(5) samplingIndex(4) channelConfig(4)
     const unsigned config = (kObject[first.profile] << 11) | (first.rateIndex << 7) |
@@ -386,6 +415,28 @@ bool isMp4Header(const uint8_t* head) {
     return type == fourcc('f', 't', 'y', 'p') || type == fourcc('m', 'o', 'o', 'v') ||
            type == fourcc('m', 'd', 'a', 't') || type == fourcc('f', 'r', 'e', 'e') ||
            type == fourcc('w', 'i', 'd', 'e') || type == fourcc('s', 'k', 'i', 'p');
+}
+
+// "ftyp@0+32 moov@32+3143 mdat@3175+90210": where moov sits explains slow or failed loads.
+std::string describeLayout(FileReader& reader) {
+    std::string text;
+    uint64_t position = 0;
+    for (int i = 0; i < 12; ++i) {
+        Box box;
+        if (!readBox(reader, position, reader.size(), box)) break;
+        char name[5] = {static_cast<char>(box.type >> 24), static_cast<char>(box.type >> 16),
+                        static_cast<char>(box.type >> 8), static_cast<char>(box.type), 0};
+        for (char& c : name) {
+            if (c != 0 && (c < 32 || c > 126)) c = '?';
+        }
+        char part[64];
+        std::snprintf(part, sizeof(part), "%s@%llu+%llu ", name,
+                      static_cast<unsigned long long>(box.start),
+                      static_cast<unsigned long long>(box.size));
+        text += part;
+        position = box.end();
+    }
+    return text.empty() ? "no boxes" : text;
 }
 
 } // namespace
@@ -426,6 +477,7 @@ bool M4aDecoder::open(const std::filesystem::path& path, std::string& error) {
         file_ = nullptr;
     }
     format_ = {};
+    info_.clear();
     config_.clear();
     unitOffset_.clear();
     unitSize_.clear();
@@ -434,12 +486,12 @@ bool M4aDecoder::open(const std::filesystem::path& path, std::string& error) {
 
     file_ = std::fopen(path.string().c_str(), "rb");
     if (!file_ || fseeko(file_, 0, SEEK_END) != 0) {
-        error = "M4A LOAD FAILED";
+        error = "M4A: CANNOT OPEN FILE";
         return false;
     }
     const off_t end = ftello(file_);
     if (end < 16) {
-        error = "M4A LOAD FAILED";
+        error = "M4A: FILE TOO SMALL";
         return false;
     }
     fileSize_ = static_cast<uint64_t>(end);
@@ -449,18 +501,17 @@ bool M4aDecoder::open(const std::filesystem::path& path, std::string& error) {
     uint8_t head[12];
     ParseResult parse = ParseResult::Invalid;
     if (reader.read(0, head, 12)) {
-        parse = isMp4Header(head) ? parseMp4(reader, parsed) : parseAdts(reader, parsed);
-    }
-    if (parse == ParseResult::Unsupported) {
-        error = "TRACK UNSUPPORTED";
-        return false;
+        const bool mp4 = isMp4Header(head);
+        info_ = "size=" + std::to_string(fileSize_) +
+                (mp4 ? " layout: " + describeLayout(reader) : std::string(" adts "));
+        parse = mp4 ? parseMp4(reader, parsed) : parseAdts(reader, parsed);
     }
     if (parse == ParseResult::TooLarge) {
         error = "TRACK INVALID";
         return false;
     }
     if (parse != ParseResult::Ok || parsed.offsets.empty()) {
-        error = "M4A LOAD FAILED";
+        error = parsed.error ? parsed.error : "M4A: UNRECOGNIZED FILE";
         return false;
     }
     config_ = std::move(parsed.config);
@@ -470,7 +521,7 @@ bool M4aDecoder::open(const std::filesystem::path& path, std::string& error) {
     pcm_.assign(kPcmSamples, 0);
 
     if (!resetDecoder()) {
-        error = "TRACK UNSUPPORTED";
+        error = "M4A: DECODER INIT FAILED";
         return false;
     }
     uint32_t outputRate = 0;
@@ -491,7 +542,7 @@ bool M4aDecoder::open(const std::filesystem::path& path, std::string& error) {
     }
     if (frameSize_ == 0 || channels_ > 2 ||
         static_cast<std::size_t>(frameSize_) * channels_ > kPcmSamples) {
-        error = "M4A LOAD FAILED";
+        error = frameSize_ == 0 ? "M4A: DECODE FAILED" : "M4A: UNSUPPORTED CHANNELS";
         return false;
     }
 
@@ -516,6 +567,20 @@ bool M4aDecoder::open(const std::filesystem::path& path, std::string& error) {
     }
     if (length == 0 || length > total - priming_) length = total - priming_;
     format_ = {outputRate, channels_, length};
+    {
+        char config[16] = {};
+        for (std::size_t i = 0; i < 4 && i < config_.size(); ++i) {
+            std::snprintf(config + i * 2, 3, "%02X", config_[i]);
+        }
+        info_ += "units=" + std::to_string(unitOffset_.size()) +
+                 " frameSize=" + std::to_string(frameSize_) +
+                 " channels=" + std::to_string(channels_) +
+                 " rate=" + std::to_string(outputRate) +
+                 " priming=" + std::to_string(priming_) +
+                 " frames=" + std::to_string(length) +
+                 " gapless=" + (parsed.itunes ? "iTunSMPB" : parsed.edit ? "elst" : "none") +
+                 " dsi=" + config;
+    }
     if (!isValidAudioFormat(format_.sampleRate, format_.channels, format_.frames)) {
         error = "TRACK INVALID";
         format_ = {};
@@ -523,7 +588,7 @@ bool M4aDecoder::open(const std::filesystem::path& path, std::string& error) {
     }
 
     if (!resetDecoder()) {
-        error = "M4A LOAD FAILED";
+        error = "M4A: DECODER INIT FAILED";
         return false;
     }
     nextUnit_ = 0;

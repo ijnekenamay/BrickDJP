@@ -1337,11 +1337,7 @@ void drawDeck(AppState& app) {
     setColor(renderer, kStyle.background);
     SDL_RenderClear(renderer);
 
-    std::string title = app.trackName.empty() ? "NO TRACK LOADED" : app.trackName;
-    if (app.pendingLoadRequestId != 0) {
-        const std::string pending = app.pendingTrackPath.stem().u8string();
-        title = (pending.empty() ? std::string("TRACK") : pending) + "  LOADING";
-    }
+    const std::string title = app.trackName.empty() ? "NO TRACK LOADED" : app.trackName;
     drawTextBox(app, SDL_Rect{kStyle.sideMargin, 0, 620, kStyle.titleHeight},
                 title, kStyle.text, FontRole::Track, TextAlign::Left, true);
     const bool showRemaining = ((SDL_GetTicks() / 5000U) % 2U) == 0U;
@@ -1383,7 +1379,17 @@ void drawDeck(AppState& app) {
         std::string(1, static_cast<char>('A' + hotCueSlot)) + " HOT CUE";
     drawBadge(app, SDL_Rect{910, kChipY, 100, kChipHeight}, hotCueName,
               kStyle.red, true, true);
-    if (!app.error.empty()) {
+    const bool loadFailureShown = !app.loadFailure.empty() &&
+        static_cast<int32_t>(app.loadFailureUntilMs - SDL_GetTicks()) > 0;
+    if (loadFailureShown) {
+        drawTextBox(app, SDL_Rect{550, 276, 458, 28}, app.loadFailure,
+                    kStyle.red, FontRole::Button);
+    } else if (app.pendingLoadRequestId != 0) {
+        const std::string pending = app.pendingTrackPath.stem().u8string();
+        drawTextBox(app, SDL_Rect{550, 276, 458, 28},
+                    "LOADING  " + (pending.empty() ? std::string("TRACK") : pending),
+                    kStyle.label, FontRole::Button, TextAlign::Left, true);
+    } else if (!app.error.empty()) {
         drawTextBox(app, SDL_Rect{550, 276, 458, 28}, app.error,
                     kStyle.red, FontRole::Micro);
     }

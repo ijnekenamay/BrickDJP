@@ -64,7 +64,11 @@ incrementally as audio is decoded.
 
 ## Recovery and testing
 
-Failed track loads leave the current deck playing. Recoverable decoder read
+Track loads are transactional: the new decoder is opened and test-decoded first,
+and only then are the title, waveform, audio and metadata swapped together. A
+failed load leaves the current deck (title, waveform, playback) untouched, shows
+a reason code such as `M4A: NO MOOV` or `M4A: UNSUPPORTED CODEC` for 3 seconds
+and writes it to the `LOAD:` lines of `log.txt`. Recoverable decoder read
 failures are replaced with silence; unrecoverable source failures drain buffered
 audio and fade out. Session state is atomically saved once per second under
 `$XDG_STATE_HOME/brickdjp/session.state` (or `$HOME/.local/state/brickdjp/`) and
@@ -139,11 +143,12 @@ SDL game-controller input is also enabled.
 | Function + D-pad Up / Down | Tempo 0.02% | - |
 | D-pad Left / Right | Beat jump | - |
 | L / R | Pitch bend | Scroll 10 rows |
-| X / Y | Hot Cue page / Quantize | - |
 | Start | Open browser | Close |
 | Select (tap) | Cycle tempo range ±6 → ±10 → ±16 → WIDE (saved, restored at launch) | - |
 | Function + Start / Function + Select | Next / previous UI theme (12 themes; name shown 1.5 s; saved) | Same |
-| R3 (right-stick click) | **Tap BPM** | - |
+| X | **Tap BPM** | - |
+| Y | Quantize on/off | - |
+| R3 (right-stick click) | Hot Cue page A-D / E-H | - |
 | Function + X / Function + Y | BPM x2 / ÷2 | - |
 | Function + L / R | BPM -0.01 / +0.01 | - |
 | Select (held) + L / R | BPM -0.1 / +0.1 | - |
@@ -153,7 +158,7 @@ SDL game-controller input is also enabled.
 
 BPM is not auto-detected. A track without a stored BPM shows "----" and the
 BPM-dependent features (beat-grid ticks, Quantize, Beat Jump) are disabled; using
-them shows "SET BPM" for 1 s. Tempo % still works. Tap R3 (or T on the keyboard):
+them shows "SET BPM" for 1 s. Tempo % still works. Tap X (or T on the keyboard):
 the second tap gives a provisional BPM, four or more taps confirm it. The BPM is
 the median of the last 8 intervals (40-250 BPM only; a pause of 2 s or more
 restarts). Taps use SDL event timestamps. While playing, the tapped BPM is

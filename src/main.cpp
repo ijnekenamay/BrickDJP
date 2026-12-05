@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
         if (brickdjp::loadTrack(app, savedSession.trackPath)) {
             restoreRequestId = app.pendingLoadRequestId;
         } else {
-            SDL_Log("SESSION RESTORE REQUEST FAILED: %s", app.error.c_str());
+            SDL_Log("SESSION RESTORE REQUEST FAILED: %s", app.loadFailure.c_str());
         }
     } else if (!sessionError.empty()) {
         app.error = sessionError;
@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
                 resumeRestoredPlayback = savedSession.wasPlaying;
                 app.status = "SESSION RESTORED";
             } else if (app.trackPath != savedSession.trackPath) {
-                SDL_Log("SESSION RESTORE TRACK LOAD FAILED: %s", app.error.c_str());
+                SDL_Log("SESSION RESTORE TRACK LOAD FAILED: %s", app.loadFailure.c_str());
             }
             restoreRequestId = 0;
         }

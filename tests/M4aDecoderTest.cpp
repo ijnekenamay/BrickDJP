@@ -453,7 +453,7 @@ int main(int argc, char** argv) {
             if (std::memcmp(&alac[i], "mp4a", 4) == 0) std::memcpy(&alac[i], "alac", 4);
         }
         Opened o = openFile(writeFile("alac.m4a", alac));
-        CHECK(!o.ok && o.error == "TRACK UNSUPPORTED", "ALAC is unsupported: " << o.error);
+        CHECK(!o.ok && o.error == "M4A: UNSUPPORTED CODEC", "ALAC is unsupported: " << o.error);
     }
 
     int trials = 0;
@@ -463,7 +463,7 @@ int main(int argc, char** argv) {
     std::cout << "m4a corruption trials: " << trials << ", crashes: 0\n";
     CHECK(trials >= 200, "at least 200 corruption trials");
 
-    for (const char* name : {"corrupt.m4a", "corrupt.aac", "plain.m4a", "elst.m4a", "alac.m4a"}) {
+    for (const char* name : {"corrupt.m4a", "corrupt.aac", "plain.m4a", "elst.m4a"}) {
         std::error_code ignored;
         fs::remove(g_dir / name, ignored);
     }

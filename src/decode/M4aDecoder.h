@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 struct AAC_DECODER_INSTANCE;
@@ -23,12 +24,14 @@ public:
     uint64_t readFrames(int16_t* output, uint64_t frames, std::string& error) override;
     bool seek(uint64_t frame) override;
     const AudioFormat& format() const noexcept override;
+    std::string describe() const override { return info_; }
 
 private:
     bool resetDecoder();
     void closeDecoder();
     bool decodeNextUnit();
 
+    std::string info_;
     std::FILE* file_ = nullptr;
     uint64_t fileSize_ = 0;
     AudioFormat format_;
