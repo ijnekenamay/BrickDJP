@@ -71,6 +71,7 @@ bool prepareMockTrack(brickdjp::AppState& app, std::string& error) {
 
     app.trackName = "NEON CIRCUIT - AFTERHOURS";
     app.status = "READY / 48 kHz";
+    app.bpmModel.load(124.0, 9000);
     app.bpm = 124.0;
     app.originalBpm = 124.0;
     app.tempoPercent = 0.0;
@@ -115,7 +116,9 @@ enum class CaptureState {
     Normal,
     Playing,
     Loop,
-    Browser
+    Browser,
+    BpmUnset,
+    BpmSet
 };
 
 bool captureState(SDL_Window* window, SDL_Renderer* renderer,
@@ -148,6 +151,20 @@ bool captureState(SDL_Window* window, SDL_Renderer* renderer,
                 char name[32];
                 std::snprintf(name, sizeof name, "ui-theme-%02d.bmp", themeIndex + 1);
                 filename = name;
+            } else if (state == CaptureState::BpmUnset || state == CaptureState::BpmSet) {
+                app.detailWaveform = makeMockDetail();
+                app.tempoPercent = 1.50;
+                if (state == CaptureState::BpmUnset) {
+                    app.bpmModel.unset();
+                    app.bpm = 0.0;
+                    app.originalBpm = 0.0;
+                    filename = "ui-bpm-unset.bmp";
+                } else {
+                    app.bpmModel.load(127.35, 12000);
+                    app.bpm = 127.35;
+                    app.originalBpm = 127.35;
+                    filename = "ui-bpm-set.bmp";
+                }
             } else if (state == CaptureState::Playing) {
                 app.tempoPercent = 3.25;
                 app.masterTempo = true;
@@ -267,6 +284,10 @@ int main(int argc, char** argv) {
                                      CaptureState::Loop)) result = 1;
     if (result == 0 && !captureState(window, renderer, outputDirectory,
                                      CaptureState::Browser)) result = 1;
+    if (result == 0 && !captureState(window, renderer, outputDirectory,
+                                     CaptureState::BpmUnset)) result = 1;
+    if (result == 0 && !captureState(window, renderer, outputDirectory,
+                                     CaptureState::BpmSet)) result = 1;
 
     if (result == 0) {
         for (std::size_t i = 0; i < brickdjp::kThemeCount && result == 0; ++i) {

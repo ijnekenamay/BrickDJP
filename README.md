@@ -4,6 +4,16 @@ A high-contrast, controller-first DJ deck for Trimui Brick Pro and Knulli.
 The first playable milestone focuses on the Phase 1 deck UI, transport,
 tempo nudging, cue points, and folder browsing.
 
+## Screenshots (1024x768)
+
+| Playing | Looping |
+|---|---|
+| ![Playing](docs/images/ui-playing.png) | ![Loop](docs/images/ui-loop.png) |
+
+| Browser | BPM unset ("----") |
+|---|---|
+| ![Browser](docs/images/ui-browser.png) | ![BPM unset](docs/images/ui-bpm-unset.png) |
+
 ## Build
 
 Requires SDL2 development files and a C++17 compiler. On Ubuntu/WSL:
@@ -47,8 +57,8 @@ Package the ARM binary with the appropriate PortMaster launcher for device use.
 
 This is an early playable foundation, not yet the complete specification:
 persistent library analysis, automatic BPM detection, and the remaining CDJ
-controls are follow-up milestones. BPM starts at a clearly
-marked manual 124 BPM; automatic track analysis is not implemented yet. PCM
+controls are follow-up milestones. BPM is set by tapping (see Controls); there is no
+automatic detection yet. PCM
 memory is bounded by the 30-second read-ahead ring; waveform analysis is updated
 incrementally as audio is decoded.
 
@@ -106,9 +116,11 @@ Third-party component and license references are listed in
 | M | Toggle Master Tempo |
 | Q / E (hold) | Pitch bend down / up |
 | 1-4 / Shift+1-4 | Hot Cue A-D / E-H |
-| T | Tap tempo |
+| T | Tap tempo (sets BPM) |
 | O / H | Double / halve BPM |
-| - / = | Adjust BPM by 0.1 |
+| - / = | Adjust BPM by 0.01 (Shift: 0.1) |
+| , / . | Beat-grid phase -1 / +1 ms (Shift: 10 ms) |
+| Delete (hold 1 s) | Clear BPM |
 | Tab | Browse / player |
 | Up / Down in browser | Select track |
 | Enter | Open folder |
@@ -131,6 +143,27 @@ SDL game-controller input is also enabled.
 | Start | Open browser | Close |
 | Select (tap) | Cycle tempo range ±6 → ±10 → ±16 → WIDE (saved, restored at launch) | - |
 | Function + Start / Function + Select | Next / previous UI theme (12 themes; name shown 1.5 s; saved) | Same |
+| R3 (right-stick click) | **Tap BPM** | - |
+| Function + X / Function + Y | BPM x2 / ÷2 | - |
+| Function + L / R | BPM -0.01 / +0.01 | - |
+| Select (held) + L / R | BPM -0.1 / +0.1 | - |
+| Function + D-pad Left / Right | Beat-grid phase -1 ms / +1 ms | - |
+| Select (held) + D-pad Left / Right | Beat-grid phase -10 ms / +10 ms | - |
+| Function + B (hold 1 s) | Clear BPM back to "----" (confirmation shown) | - |
+
+BPM is not auto-detected. A track without a stored BPM shows "----" and the
+BPM-dependent features (beat-grid ticks, Quantize, Beat Jump) are disabled; using
+them shows "SET BPM" for 1 s. Tempo % still works. Tap R3 (or T on the keyboard):
+the second tap gives a provisional BPM, four or more taps confirm it. The BPM is
+the median of the last 8 intervals (40-250 BPM only; a pause of 2 s or more
+restarts). Taps use SDL event timestamps. While playing, the tapped BPM is
+divided by (1 + tempo%/100) and the grid phase comes from the tap positions
+(output latency constant `kOutputLatencyMs` in `src/core/BpmGrid.h`, default 0).
+While stopped, only the BPM is set and the phase is the Cue point (or track
+start). BPM and phase are stored per track in `conf/bpm-cache/` (tmp → rename);
+a corrupt or wrong-version file is treated as unset. Keyboard: T tap, O / H
+x2 / ÷2, - / = ±0.01 (Shift ±0.1), , / . phase ∓1 ms (Shift ∓10 ms), Delete
+(hold 1 s) clear.
 
 The detail (zoomed) waveform has 300 points/s with real low/mid/high bands. It
 is analysed in the background after loading and cached under

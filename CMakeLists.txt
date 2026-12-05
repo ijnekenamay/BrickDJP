@@ -44,6 +44,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_executable(brickdjp
     src/audio/AudioEngine.cpp
     src/core/SessionPersistence.cpp
+    src/core/BpmStore.cpp
     src/core/TrackLoader.cpp
     src/core/MemoryBudget.cpp
     src/decode/DecodeThread.cpp
@@ -244,6 +245,19 @@ if(BUILD_TESTING)
     target_include_directories(brickdjp_detail_probe PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_detail_probe PRIVATE ${BRICKDJP_SDL2_TARGET} Threads::Threads)
     add_test(NAME brickdjp_detail_waveform COMMAND brickdjp_detail_test)
+    add_executable(brickdjp_bpm_test
+        tests/BpmTapTest.cpp
+        src/core/BpmStore.cpp
+        src/decode/DetailAnalyzer.cpp
+        src/decode/DecoderFactory.cpp
+        src/decode/FlacDecoder.cpp
+        src/decode/Mp3Decoder.cpp
+        src/decode/M4aDecoder.cpp
+        src/decode/WavDecoder.cpp
+    )
+    target_include_directories(brickdjp_bpm_test PRIVATE src third_party/dr_libs)
+    target_link_libraries(brickdjp_bpm_test PRIVATE ${BRICKDJP_SDL2_TARGET} Threads::Threads)
+    add_test(NAME brickdjp_bpm_tap COMMAND brickdjp_bpm_test)
     add_executable(brickdjp_input_test tests/InputRepeatTest.cpp)
     target_include_directories(brickdjp_input_test PRIVATE src)
     add_test(NAME brickdjp_input_repeat COMMAND brickdjp_input_test)

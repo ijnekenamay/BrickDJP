@@ -831,9 +831,7 @@ int numericBaseline(const SDL_Rect& box, TTF_Font* font) {
 }
 
 void drawBpm(AppState& app, SDL_Rect box, double value) {
-    char buffer[32]{};
-    std::snprintf(buffer, sizeof(buffer), "%.2f", value);
-    const std::string formatted(buffer);
+    const std::string formatted = formatBpmText(value);
     const std::size_t dot = formatted.find('.');
     const std::string integer = formatted.substr(0, dot);
     const std::string decimal = dot == std::string::npos ? "" : formatted.substr(dot);
@@ -1182,23 +1180,24 @@ void drawWaveTags(AppState& app, int x, int y, int width, int height,
 
 void drawBeatTicks(AppState& app, int x, int y, int width, int height,
                    uint64_t position, double windowFrames) {
-    if (app.bpm <= 0.0) return;
+    if (app.bpm <= 0.0 || !app.bpmModel.set) return;
     const double beatFrames = 48000.0 * 60.0 / app.bpm;
+    const double phase = static_cast<double>(app.bpmModel.phase);
     const double leftFrame = static_cast<double>(position) - windowFrames / 2.0;
-    const int64_t firstBeat = static_cast<int64_t>(std::floor(leftFrame / beatFrames));
+    const int64_t firstBeat = static_cast<int64_t>(std::floor((leftFrame - phase) / beatFrames));
     const int64_t lastBeat = static_cast<int64_t>(
-        std::ceil((leftFrame + windowFrames) / beatFrames));
+        std::ceil((leftFrame + windowFrames - phase) / beatFrames));
     for (int64_t beat = firstBeat; beat <= lastBeat; ++beat) {
-        const double frame = beat * beatFrames;
+        const double frame = phase + beat * beatFrames;
         const int beatX = x + static_cast<int>(
             (frame - leftFrame) / windowFrames * width);
         if (beatX < x || beatX >= x + width) continue;
-        const bool barStart = beat % 4 == 0;
+        const bool barStart = ((beat % 4) + 4) % 4 == 0;
         const int tickHeight = barStart ? 28 : 14;
         const Color color = barStart ? kStyle.text : kStyle.red;
         fillRect(app.renderer, beatX, y, 2, tickHeight, color);
         fillRect(app.renderer, beatX, y + height - tickHeight, 2, tickHeight, color);
-        if (barStart && beat != 0 && beat % 32 == 0) {
+        if (barStart && beat > 0 && beat % 32 == 0) {
             const std::string barNumber = std::to_string(beat / 4 + 1);
             drawTextBox(app, SDL_Rect{beatX - 16, y + tickHeight, 34, 20},
                         barNumber, kStyle.label, FontRole::Tab, TextAlign::Center);
@@ -1360,7 +1359,8 @@ void drawDeck(AppState& app) {
         (1.0 + app.tempoPercent / 100.0) * (1.0 + app.bend), 0.01, 2.0);
     drawTextBox(app, SDL_Rect{24, 110, 470, 20}, "BPM",
                 kStyle.label, FontRole::Label);
-    drawBpm(app, SDL_Rect{24, 130, 500, 176}, app.bpm * effectiveRate);
+    drawBpm(app, SDL_Rect{24, 130, 500, 176},
+            app.bpmModel.set ? app.bpm * effectiveRate : 0.0);
     line(renderer, 535, kStyle.bpmPanelY, 535,
          kStyle.bpmPanelY + kStyle.bpmPanelHeight - 1, kStyle.hairline);
     drawTextBox(app, SDL_Rect{550, 110, 430, 20}, "TEMPO",
@@ -1374,9 +1374,10 @@ void drawDeck(AppState& app) {
               gAccent, true);
     drawBadge(app, SDL_Rect{700, kChipY, 76, kChipHeight},
               app.masterTempo ? "MT ON" : "MT OFF", gAccent, app.masterTempo);
+    const bool quantizeOn = app.quantize && app.bpmModel.set;
     drawBadge(app, SDL_Rect{782, kChipY, 122, kChipHeight},
-              app.quantize ? "QUANTIZE ON" : "QUANTIZE OFF",
-              gAccent, app.quantize);
+              quantizeOn ? "QUANTIZE ON" : "QUANTIZE OFF",
+              gAccent, quantizeOn);
     const int hotCueSlot = std::clamp(app.hotCuePage * 4, 0, 7);
     const std::string hotCueName =
         std::string(1, static_cast<char>('A' + hotCueSlot)) + " HOT CUE";
@@ -1482,6 +1483,16 @@ void drawBrowser(AppState& app) {
                     "NO AUDIO FILES", kStyle.label,
                     FontRole::Track, TextAlign::Center);
     }
+}
+
+void drawNoticeOverlay(AppState& app, const char* title, const std::string& body) {
+    constexpr SDL_Rect kPanel{32, 300, 960, 168};
+    fillRect(app.renderer, kPanel.x, kPanel.y, kPanel.w, kPanel.h, kStyle.background);
+    outlineRect(app.renderer, kPanel.x, kPanel.y, kPanel.w, kPanel.h, gAccent);
+    drawTextBox(app, SDL_Rect{kPanel.x + 16, kPanel.y + 8, kPanel.w - 32, 28},
+                title, kStyle.label, FontRole::Label, TextAlign::Center);
+    drawTextBox(app, SDL_Rect{kPanel.x + 16, kPanel.y + 40, kPanel.w - 32, kPanel.h - 56},
+                body, gAccent, FontRole::Time, TextAlign::Center);
 }
 
 void drawThemeOverlay(AppState& app) {
@@ -1623,6 +1634,10 @@ void renderFrame(AppState& app) {
     else drawDeck(app);
     if (static_cast<int32_t>(app.themeOverlayUntilMs - SDL_GetTicks()) > 0) {
         drawThemeOverlay(app);
+    } else if (!app.browsing && app.bpmClearHoldStartMs != 0) {
+        drawNoticeOverlay(app, "CLEAR BPM?  KEEP HOLDING 1 SEC", "CLEARING...");
+    } else if (static_cast<int32_t>(app.setBpmHintUntilMs - SDL_GetTicks()) > 0) {
+        drawNoticeOverlay(app, "BPM NOT SET - TAP TO SET", "SET BPM");
     }
     SDL_RenderPresent(app.renderer);
 }

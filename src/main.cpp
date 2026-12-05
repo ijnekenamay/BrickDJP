@@ -49,8 +49,7 @@ bool applySession(brickdjp::AppState& app,
     if (frameCount == 0) return false;
 
     constexpr std::array<double, 4> tempoRanges{{6.0, 10.0, 16.0, 100.0}};
-    app.bpm = std::clamp(state.bpm, 30.0, 300.0);
-    app.originalBpm = std::clamp(state.originalBpm, 30.0, 300.0);
+    // BPM and grid come from the per-track cache at load time.
     app.tempoRangeIndex = std::clamp(state.tempoRangeIndex, 0, 3);
     app.tempoPercent = std::clamp(
         state.tempoPercent, -tempoRanges[static_cast<std::size_t>(app.tempoRangeIndex)],
@@ -260,6 +259,7 @@ int main(int argc, char** argv) {
     }
     if (!sessionFile.empty()) {
         app.detailAnalyzer.setCacheDirectory(sessionFile.parent_path() / "waveform-cache");
+        app.bpmCacheDirectory = sessionFile.parent_path() / "bpm-cache";
     }
     std::string sessionError;
     uint64_t restoreRequestId = 0;
@@ -333,6 +333,9 @@ int main(int argc, char** argv) {
             }
             savedTheme = app.themeIndex;
         }
+        if (app.bpmModel.dirty && SDL_GetTicks() - app.bpmDirtyAtMs >= 500U) {
+            brickdjp::flushBpm(app);
+        }
         if (now >= nextSessionSave) {
             if (!app.trackPath.empty()) {
                 const brickdjp::SessionState current = captureSession(app);
@@ -371,7 +374,7 @@ int main(int argc, char** argv) {
                     exitComboTiming = false;
                 }
                 brickdjp::handleControllerButton(
-                    app, button, true);
+                    app, button, true, event.cbutton.timestamp);
             } else if (event.type == SDL_CONTROLLERBUTTONUP) {
                 const auto button =
                     static_cast<SDL_GameControllerButton>(event.cbutton.button);
@@ -415,6 +418,7 @@ int main(int argc, char** argv) {
             SDL_Log("%s", sessionError.c_str());
         }
     }
+    brickdjp::flushBpm(app);
     app.decoder.stop();
     app.audio.close();
     if (app.controller) SDL_GameControllerClose(app.controller);

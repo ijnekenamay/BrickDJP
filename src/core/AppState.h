@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioEngine.h"
+#include "core/BpmGrid.h"
 #include "core/WavePoint.h"
 #include "decode/DetailAnalyzer.h"
 #include "decode/DecodeThread.h"
@@ -39,8 +40,8 @@ struct AppState {
     std::string trackName;
     std::string error;
     std::string status = "READY - LOAD A TRACK";
-    double bpm = 124.0;
-    double originalBpm = 124.0;
+    double bpm = 0.0;
+    double originalBpm = 0.0;
     double tempoPercent = 0.0;
     float bend = 0.0f;
     int tempoRangeIndex = 0;
@@ -52,10 +53,12 @@ struct AppState {
     uint64_t loopIn = 0;
     uint64_t loopOut = 0;
     std::array<int64_t, 8> hotCues{{-1, -1, -1, -1, -1, -1, -1, -1}};
-    std::array<uint32_t, 7> tapIntervals{};
-    std::size_t tapIntervalCount = 0;
-    std::size_t tapIntervalCursor = 0;
-    uint32_t lastTap = 0;
+    // BPM is unset (shown as "----") while bpmModel.set is false; bpm is then 0.
+    BpmModel bpmModel;
+    std::filesystem::path bpmCacheDirectory;
+    uint32_t bpmDirtyAtMs = 0;
+    uint32_t setBpmHintUntilMs = 0;
+    uint32_t bpmClearHoldStartMs = 0;  // 0 = not holding
     int selected = 0;
     int browseOffset = 0;
     int hotCuePage = 0;

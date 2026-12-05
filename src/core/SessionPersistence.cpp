@@ -26,10 +26,12 @@ constexpr unsigned int kSessionVersion = 1;
 
 bool validState(const SessionState& state) {
     constexpr double tempoRanges[] = {6.0, 10.0, 16.0, 100.0};
+    // BPM 0 means unset; otherwise it must be inside the usual range.
+    const auto bpmOk = [](double value) {
+        return std::isfinite(value) && (value == 0.0 || (value >= 30.0 && value <= 300.0));
+    };
     if (state.trackPath.empty() ||
-        !std::isfinite(state.bpm) || state.bpm < 30.0 || state.bpm > 300.0 ||
-        !std::isfinite(state.originalBpm) || state.originalBpm < 30.0 ||
-        state.originalBpm > 300.0 ||
+        !bpmOk(state.bpm) || !bpmOk(state.originalBpm) ||
         !std::isfinite(state.tempoPercent) ||
         state.tempoRangeIndex < 0 || state.tempoRangeIndex > 3 ||
         state.tempoPercent < -tempoRanges[state.tempoRangeIndex] ||

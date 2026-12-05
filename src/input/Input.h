@@ -9,7 +9,8 @@ namespace brickdjp {
 void refreshDirectory(AppState& app);
 void handleKeyDown(AppState& app, const SDL_KeyboardEvent& event);
 void handleKeyUp(AppState& app, const SDL_KeyboardEvent& event);
-void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool down);
+void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool down,
+                            uint32_t timestampMs = 0);
 void handleControllerAxis(AppState& app, const SDL_ControllerAxisEvent& event);
 void updateInputRepeat(AppState& app, uint32_t nowMs);
 

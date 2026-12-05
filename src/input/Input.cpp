@@ -44,10 +44,11 @@ uint64_t currentPosition(const AppState& app) {
 }
 
 uint64_t quantizedPosition(const AppState& app, uint64_t position) {
-    if (!app.quantize || app.bpm <= 0.0) return position;
+    if (!app.quantize || !app.bpmModel.set || app.bpm <= 0.0) return position;
     const double beatFrames = static_cast<double>(kAudioRate) * 60.0 / app.bpm;
-    const uint64_t snapped = static_cast<uint64_t>(
-        std::max(0.0, std::round(static_cast<double>(position) / beatFrames) * beatFrames));
+    const double phase = static_cast<double>(app.bpmModel.phase);
+    const uint64_t snapped = static_cast<uint64_t>(std::max(
+        0.0, phase + std::round((static_cast<double>(position) - phase) / beatFrames) * beatFrames));
     const uint64_t frames = app.audio.frames();
     return frames ? std::min(snapped, frames - 1) : snapped;
 }
@@ -104,25 +105,53 @@ void pitchBend(AppState& app, float amount) {
     updateRate(app);
 }
 
-void tapTempo(AppState& app) {
-    const uint32_t now = SDL_GetTicks();
-    if (app.lastTap != 0) {
-        const uint32_t interval = now - app.lastTap;
-        if (interval >= 250 && interval <= 2000) {
-            app.tapIntervals[app.tapIntervalCursor] = interval;
-            app.tapIntervalCursor = (app.tapIntervalCursor + 1) % app.tapIntervals.size();
-            app.tapIntervalCount = std::min(app.tapIntervalCount + 1, app.tapIntervals.size());
-            uint64_t total = 0;
-            for (std::size_t i = 0; i < app.tapIntervalCount; ++i) total += app.tapIntervals[i];
-            app.bpm = 60000.0 * static_cast<double>(app.tapIntervalCount) / static_cast<double>(total);
-            app.originalBpm = app.bpm;
-            app.status = "TAP BPM SET";
-        } else {
-            app.tapIntervalCount = 0;
-            app.tapIntervalCursor = 0;
-        }
+void syncBpm(AppState& app) {
+    app.bpm = app.bpmModel.set ? app.bpmModel.bpm : 0.0;
+    app.originalBpm = app.bpm;
+    if (app.bpmModel.dirty) app.bpmDirtyAtMs = SDL_GetTicks();
+}
+
+void showSetBpmHint(AppState& app) {
+    app.setBpmHintUntilMs = SDL_GetTicks() + kSetBpmHintMs;
+}
+
+bool requireBpm(AppState& app) {
+    if (app.bpmModel.set) return true;
+    showSetBpmHint(app);
+    return false;
+}
+
+void tapTempo(AppState& app, uint32_t eventMs) {
+    std::optional<int64_t> position;
+    if (app.audio.playing()) {
+        position = tapSongPosition(currentPosition(app), SDL_GetTicks(), eventMs,
+                                   effectiveRate(app), kOutputLatencyMs);
     }
-    app.lastTap = now;
+    const auto result = app.bpmModel.tapAt(eventMs, position, app.tempoPercent,
+                                           static_cast<int64_t>(app.cuePosition));
+    if (result.updated) {
+        syncBpm(app);
+        app.status = result.confirmed ? "TAP BPM SET" : "TAP BPM (PROVISIONAL)";
+    }
+}
+
+void editBpm(AppState& app, bool changed, const char* status) {
+    if (!changed) return;
+    syncBpm(app);
+    app.status = status;
+}
+
+void startBpmClearHold(AppState& app) {
+    if (!app.bpmModel.set) return;
+    app.bpmClearHoldStartMs = SDL_GetTicks() | 1u;
+}
+
+void cancelBpmClearHold(AppState& app) { app.bpmClearHoldStartMs = 0; }
+
+void toggleQuantize(AppState& app) {
+    if (!requireBpm(app)) return;
+    app.quantize = !app.quantize;
+    app.status = app.quantize ? "QUANTIZE ON" : "QUANTIZE OFF";
 }
 
 void startCuePreview(AppState& app) {
@@ -205,6 +234,7 @@ void browseLoadOrEnter(AppState& app, bool load) {
 void beatJump(AppState& app, int direction) {
     const uint64_t frames = app.audio.frames();
     if (!frames) return;
+    if (!requireBpm(app)) return;
     const uint64_t jump = static_cast<uint64_t>(kAudioRate * 60.0 / app.bpm * 4.0);
     const uint64_t position = currentPosition(app);
     if (direction < 0) setPosition(app, position > jump ? position - jump : 0, app.audio.playing());
@@ -227,6 +257,8 @@ constexpr SDL_GameControllerButton kPrintedB =
     kSwapAB ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B;
 // Assumed Function modifier on the Brick (fine tempo); adjust here if needed.
 constexpr SDL_GameControllerButton kFunctionButton = SDL_CONTROLLER_BUTTON_GUIDE;
+// Tap-tempo button (R3, right stick click). Unused by any other control.
+constexpr SDL_GameControllerButton kTapButton = SDL_CONTROLLER_BUTTON_RIGHTSTICK;
 
 int tempoDirection(bool up) { return (up == kDpadUpRaisesTempo) ? 1 : -1; }
 
@@ -329,22 +361,26 @@ void handleKeyDown(AppState& app, const SDL_KeyboardEvent& event) {
     else if (key == SDLK_LEFT) beatJump(app, -1);
     else if (key == SDLK_RIGHT) beatJump(app, 1);
     else if (key == SDLK_x) app.hotCuePage = 1 - app.hotCuePage;
-    else if (key == SDLK_y) app.quantize = !app.quantize;
-    else if (key == SDLK_t) tapTempo(app);
+    else if (key == SDLK_y) toggleQuantize(app);
+    else if (key == SDLK_t) tapTempo(app, event.timestamp);
     else if (key == SDLK_r) cycleTempoRange(app);
     else if (key == SDLK_m) toggleMasterTempo(app);
     else if (key == SDLK_o) {
-        app.bpm = std::min(300.0, app.bpm * 2.0);
-        app.originalBpm = app.bpm;
-        app.status = "BPM DOUBLED";
+        if (requireBpm(app)) editBpm(app, app.bpmModel.scale(2.0), "BPM x2");
     } else if (key == SDLK_h) {
-        app.bpm = std::max(30.0, app.bpm * 0.5);
-        app.originalBpm = app.bpm;
-        app.status = "BPM HALVED";
+        if (requireBpm(app)) editBpm(app, app.bpmModel.scale(0.5), "BPM /2");
     } else if (key == SDLK_EQUALS || key == SDLK_MINUS) {
-        app.bpm = std::clamp(app.bpm + (key == SDLK_EQUALS ? 0.1 : -0.1), 30.0, 300.0);
-        app.originalBpm = app.bpm;
-        app.status = "MANUAL BPM ADJUSTED";
+        if (requireBpm(app)) {
+            const double step = app.shiftDown ? kBpmCoarseStep : kBpmFineStep;
+            editBpm(app, app.bpmModel.nudge(key == SDLK_EQUALS ? step : -step), "BPM ADJUSTED");
+        }
+    } else if (key == SDLK_COMMA || key == SDLK_PERIOD) {
+        if (requireBpm(app)) {
+            const double ms = app.shiftDown ? kPhaseCoarseMs : kPhaseFineMs;
+            editBpm(app, app.bpmModel.shiftPhaseMs(key == SDLK_PERIOD ? ms : -ms), "GRID SHIFTED");
+        }
+    } else if (key == SDLK_DELETE) {
+        startBpmClearHold(app);
     } else if (key == SDLK_LEFTBRACKET) {
         app.loopIn = quantizedPosition(app, currentPosition(app));
         setLoop(app, app.loopIn, app.loopOut, false);
@@ -366,12 +402,19 @@ void handleKeyUp(AppState& app, const SDL_KeyboardEvent& event) {
     const SDL_Keycode key = event.keysym.sym;
     if (key == SDLK_c) endCuePreview(app);
     else if (key == SDLK_q || key == SDLK_e) pitchBend(app, 0.0f);
+    else if (key == SDLK_DELETE) cancelBpmClearHold(app);
     else if (key == SDLK_UP) stopDpadHold(app, true);
     else if (key == SDLK_DOWN) stopDpadHold(app, false);
     app.shiftDown = (event.keysym.mod & KMOD_SHIFT) != 0;
 }
 
 void updateInputRepeat(AppState& app, uint32_t nowMs) {
+    if (app.bpmClearHoldStartMs != 0 && nowMs - app.bpmClearHoldStartMs >= kClearBpmHoldMs) {
+        app.bpmClearHoldStartMs = 0;
+        app.bpmModel.clear();
+        syncBpm(app);
+        app.status = "BPM CLEARED";
+    }
     if (!app.dpadHold.active()) return;
     if (app.dpadHoldIsTempo == app.browsing) {  // screen changed mid-hold
         app.dpadHold.release();
@@ -392,7 +435,8 @@ void updateInputRepeat(AppState& app, uint32_t nowMs) {
     }
 }
 
-void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool down) {
+void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool down,
+                            uint32_t timestampMs) {
     // Select cycles the tempo range on release, unless Start joined it (exit combo).
     if (button == SDL_CONTROLLER_BUTTON_BACK) {
         if (down) {
@@ -416,9 +460,15 @@ void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool
     if (!down) {
         if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER ||
             button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) pitchBend(app, 0.0f);
-        if (button == kPrintedB) endCuePreview(app);
+        if (button == kPrintedB) {
+            endCuePreview(app);
+            cancelBpmClearHold(app);
+        }
         if (button == SDL_CONTROLLER_BUTTON_LEFTSTICK) app.browsing = false;
-        if (button == kFunctionButton) app.functionDown = false;
+        if (button == kFunctionButton) {
+            app.functionDown = false;
+            cancelBpmClearHold(app);
+        }
         if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) stopDpadHold(app, true);
         if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) stopDpadHold(app, false);
         return;
@@ -429,6 +479,39 @@ void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool
     }
     if (button == SDL_CONTROLLER_BUTTON_START && app.functionDown) {
         changeTheme(app, 1);
+        return;
+    }
+    if (!app.browsing && (app.functionDown || app.selectDown)) {
+        // Function + button: x2 / /2 / clear (hold B) / BPM +-0.01 / grid +-1 ms.
+        // Select + button: BPM +-0.1 / grid +-10 ms.
+        const bool coarse = !app.functionDown;
+        bool handled = true;
+        if (!coarse && button == SDL_CONTROLLER_BUTTON_X) {
+            if (requireBpm(app)) editBpm(app, app.bpmModel.scale(2.0), "BPM x2");
+        } else if (!coarse && button == SDL_CONTROLLER_BUTTON_Y) {
+            if (requireBpm(app)) editBpm(app, app.bpmModel.scale(0.5), "BPM /2");
+        } else if (!coarse && button == kPrintedB) {
+            if (requireBpm(app)) startBpmClearHold(app);
+        } else if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER ||
+                   button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
+            const double step = coarse ? kBpmCoarseStep : kBpmFineStep;
+            const double sign = button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER ? 1.0 : -1.0;
+            if (requireBpm(app)) editBpm(app, app.bpmModel.nudge(sign * step), "BPM ADJUSTED");
+        } else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT ||
+                   button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
+            const double ms = coarse ? kPhaseCoarseMs : kPhaseFineMs;
+            const double sign = button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? 1.0 : -1.0;
+            if (requireBpm(app)) editBpm(app, app.bpmModel.shiftPhaseMs(sign * ms), "GRID SHIFTED");
+        } else {
+            handled = false;
+        }
+        if (handled) {
+            if (app.selectDown) app.selectCycles = false;
+            return;
+        }
+    }
+    if (!app.browsing && button == kTapButton) {
+        tapTempo(app, timestampMs);
         return;
     }
     if (app.browsing) {
@@ -451,10 +534,8 @@ void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool
     if (button == kPrintedA) togglePlay(app);
     else if (button == kPrintedB) startCuePreview(app);
     else if (button == SDL_CONTROLLER_BUTTON_X) app.hotCuePage = 1 - app.hotCuePage;
-    else if (button == SDL_CONTROLLER_BUTTON_Y) {
-        app.quantize = !app.quantize;
-        app.status = app.quantize ? "QUANTIZE ON" : "QUANTIZE OFF";
-    } else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) startDpadHold(app, true);
+    else if (button == SDL_CONTROLLER_BUTTON_Y) toggleQuantize(app);
+    else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) startDpadHold(app, true);
     else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) startDpadHold(app, false);
     else if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) beatJump(app, -1);
     else if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) beatJump(app, 1);

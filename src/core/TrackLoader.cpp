@@ -1,7 +1,9 @@
 #include "core/TrackLoader.h"
 
+#include "core/BpmStore.h"
 #include "decode/AudioDecoder.h"
 
+#include <system_error>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -25,6 +27,26 @@ bool isAudioFile(const std::filesystem::path& path) {
 }
 
 } // namespace
+
+void flushBpm(AppState& app) {
+    if (!app.bpmModel.dirty || app.bpmCacheDirectory.empty() || app.trackPath.empty()) return;
+    const auto file = bpmCachePath(app.bpmCacheDirectory, app.trackPath);
+    std::string error;
+    if (app.bpmModel.set) {
+        BpmRecord record;
+        record.saved = true;
+        record.bpm = app.bpmModel.bpm;
+        record.phaseFrames = app.bpmModel.phase;
+        if (!writeBpmRecord(file, record, error)) {
+            app.error = error;
+            return;
+        }
+    } else {
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+    }
+    app.bpmModel.dirty = false;
+}
 
 bool loadTrack(AppState& app, const std::filesystem::path& path) {
     if (!isAudioFile(path)) {
@@ -107,9 +129,19 @@ void updateTrackLoader(AppState& app) {
         return;
     }
 
+    flushBpm(app);
     app.trackPath = app.pendingTrackPath;
     app.trackName = fileTitle(app.trackPath);
     app.directory = app.trackPath.parent_path();
+    app.bpmModel.unset();
+    if (!app.bpmCacheDirectory.empty()) {
+        BpmRecord stored;
+        if (readBpmRecord(bpmCachePath(app.bpmCacheDirectory, app.trackPath), stored)) {
+            app.bpmModel.load(stored.bpm, stored.phaseFrames);
+            app.bpmModel.wrap();
+        }
+    }
+    app.bpm = app.bpmModel.set ? app.bpmModel.bpm : 0.0;
     app.originalBpm = app.bpm;
     app.tempoPercent = 0.0;
     app.bend = 0.0f;
