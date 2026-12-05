@@ -1,0 +1,131 @@
+#pragma once
+
+#include "core/AudioCommand.h"
+#include "core/SpscQueue.h"
+#include "audio/AudioRingBuffer.h"
+#include "audio/WarmAudioCache.h"
+
+#include <SDL.h>
+
+#include <atomic>
+#include <array>
+#include <cstdint>
+#include <string>
+
+namespace brickdjp {
+
+struct UnderrunRecord {
+    uint64_t sequence = 0;
+    uint64_t position = 0;
+    uint32_t silentFrames = 0;
+};
+
+class AudioEngine {
+public:
+    bool open(std::string& error);
+    void close();
+
+    uint64_t beginTrackLoad() noexcept;
+    void publishTrackInfo(uint64_t generation, uint64_t frames, int sourceRate) noexcept;
+    bool pushDecodedBlock(uint64_t generation, uint64_t startFrame,
+                          const int16_t* samples, std::size_t frames,
+                          double sourceStep = 1.0) noexcept;
+    uint64_t ringAvailableBlocks() const noexcept;
+    void markEndOfStream(uint64_t generation,
+                         uint64_t terminalFrame = UINT64_MAX) noexcept;
+    bool streamEnded(uint64_t generation) const noexcept;
+    uint64_t generation() const noexcept;
+    uint64_t trackGeneration() const noexcept;
+    uint64_t requestedFrame() const noexcept;
+    uint64_t loopIn() const noexcept;
+    uint64_t loopOut() const noexcept;
+    bool loopEnabled() const noexcept;
+    bool publishWarmRegion(std::size_t index, uint64_t trackGeneration,
+                           uint64_t cacheKey, uint64_t startFrame,
+                           const int16_t* samples, std::size_t frames,
+                           double sourceStep = 1.0) noexcept;
+    bool warmCacheContains(uint64_t frame) const noexcept;
+    bool warmRegionWritable(std::size_t index) const noexcept;
+    void clearWarmRegion(std::size_t index) noexcept;
+    uint64_t warmPlaybackGeneration() const noexcept;
+    uint64_t warmPlaybackEnd() const noexcept;
+    uint64_t warmHitCount() const noexcept;
+    uint64_t warmCacheKey() const noexcept;
+
+    bool play();
+    bool pause();
+    bool seek(uint64_t frame, bool playAfterSeek);
+    bool setRate(float rate, bool masterTempo = false, float stretchRate = 1.0f);
+    bool masterTempoEnabled() const noexcept;
+    float tempoRate() const noexcept;
+    bool setLoop(uint64_t loopIn, uint64_t loopOut, bool active);
+
+    uint64_t position() const noexcept;
+    uint64_t frames() const noexcept;
+    bool playing() const noexcept;
+    bool loopActive() const noexcept;
+    uint64_t underrunCount() const noexcept;
+    std::size_t readUnderrunLog(UnderrunRecord* records, std::size_t capacity,
+                                uint64_t& nextSequence) const noexcept;
+    bool adaptBufferAfterUnderrun(std::string& error);
+    bool audioThreadPriorityAttempted() const noexcept;
+    bool audioThreadPriorityEnabled() const noexcept;
+
+private:
+    static void audioCallback(void* userdata, Uint8* output, int length) noexcept;
+    void render(Uint8* output, int length) noexcept;
+    bool post(const AudioCommand& command) noexcept;
+    const AudioBlock* currentBlock() noexcept;
+    std::size_t advanceSourceFrames(std::size_t frames) noexcept;
+    void recordUnderrun(uint32_t silentFrames) noexcept;
+
+    SDL_AudioDeviceID device_ = 0;
+    SpscQueue<AudioCommand, 128> commands_;
+    AudioRingBuffer ring_;
+    WarmAudioCache warmCache_;
+    std::size_t blockOffset_ = 0;
+    std::size_t pendingAdvance_ = 0;
+    std::size_t activeWarmSlot_ = kWarmCacheSlotCount;
+    double warmOffset_ = 0.0;
+    WarmWindow activeWarmWindow_{};
+    double phase_ = 0.0;
+    uint64_t renderGeneration_ = 0;
+    float rate_ = 1.0f;
+    float tempoRate_ = 1.0f;
+    bool masterTempo_ = false;
+    bool playing_ = false;
+
+    std::atomic<uint64_t> positionSnapshot_{0};
+    std::atomic<uint64_t> framesSnapshot_{0};
+    std::atomic<int> sourceRateSnapshot_{0};
+    std::atomic<uint64_t> generation_{0};
+    std::atomic<uint64_t> trackGeneration_{0};
+    std::atomic<uint64_t> requestedFrame_{0};
+    std::atomic<bool> seekPlaying_{false};
+    std::atomic<uint64_t> loopIn_{0};
+    std::atomic<uint64_t> loopOut_{0};
+    std::atomic<bool> loopActiveRequested_{false};
+    std::atomic<uint64_t> eofGeneration_{UINT64_MAX};
+    std::atomic<uint64_t> eofFrame_{UINT64_MAX};
+    std::atomic<uint64_t> warmPlaybackGeneration_{0};
+    std::atomic<uint64_t> warmPlaybackEnd_{0};
+    std::atomic<float> tempoRateSnapshot_{1.0f};
+    std::atomic<bool> masterTempoSnapshot_{false};
+    std::atomic<bool> playingRequested_{false};
+    std::atomic<uint64_t> underrunCount_{0};
+    std::atomic<bool> bufferIncreaseAttempted_{false};
+    std::atomic<bool> audioThreadPriorityAttempted_{false};
+    std::atomic<bool> audioThreadPriorityResultReady_{false};
+    std::atomic<bool> audioThreadPriorityEnabled_{false};
+    std::atomic<uint64_t> warmHitCount_{0};
+    uint16_t requestedSamples_ = 256;
+    static constexpr std::size_t kUnderrunLogSize = 64;
+    struct AtomicUnderrunRecord {
+        std::atomic<uint64_t> sequence{0};
+        std::atomic<uint64_t> position{0};
+        std::atomic<uint32_t> silentFrames{0};
+    };
+    std::array<AtomicUnderrunRecord, kUnderrunLogSize> underrunLog_{};
+};
+
+} // namespace brickdjp

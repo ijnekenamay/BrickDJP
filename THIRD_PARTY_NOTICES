@@ -1,0 +1,38 @@
+Third-Party Software Notices
+
+BrickDJP includes the following third-party components. Their upstream licenses
+and copyright notices are retained in the corresponding source distributions.
+
+dr_libs
+  Components: dr_wav 0.14.7, dr_mp3 0.7.5, dr_flac 0.13.5
+  License: Public Domain (Unlicense) or MIT No Attribution (MIT-0), as offered
+           by each upstream header.
+  Source and revision: third_party/dr_libs/REVISION and third_party/dr_libs/
+
+SoundTouch
+  Version: 2.4.1
+  License: GNU Lesser General Public License, version 2.1 or later.
+  License text: third_party/soundtouch/COPYING.TXT
+  Source and revision: third_party/soundtouch/REVISION
+
+Noto Sans JP
+  License: SIL Open Font License, version 1.1.
+  License text: assets/fonts/OFL.txt
+  Source and revision: assets/fonts/REVISION
+
+Fraunhofer FDK AAC Codec Library v2.0.3 (AAC decoding)
+  Copyright 1995-2018 Fraunhofer-Gesellschaft zur Foerderung der angewandten
+  Forschung e.V. All rights reserved.
+  License: Fraunhofer FDK AAC license (not GPL; redistribution permitted with
+           the notice retained; no patent license is granted; use here is
+           free and non-commercial). Dynamically linked as
+           libs.aarch64/libfdk-aac.so.2 so it can be replaced.
+  License text: third_party/fdk-aac/NOTICE (packaged as FDK-AAC-NOTICE.txt)
+  Source: third_party/fdk-aac/
+
+minimp4 (MP4/M4A demuxer, single header)
+  License: CC0 1.0 Universal.
+  License text: third_party/minimp4/LICENSE
+
+Not used: FAAD2 (GPL v2) was evaluated and rejected because GPL dependencies
+are not permitted.

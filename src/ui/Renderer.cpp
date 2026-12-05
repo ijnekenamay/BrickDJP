@@ -1,0 +1,1630 @@
+#include "ui/Renderer.h"
+#include "ui/TextLayout.h"
+
+#include "core/themes.h"
+#include "decode/DetailAnalyzer.h"
+
+#include "decode/AudioDecoder.h"
+
+#include <SDL.h>
+#include <SDL_ttf.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <regex>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace brickdjp {
+namespace {
+
+namespace fs = std::filesystem;
+
+struct Color {
+    Uint8 r;
+    Uint8 g;
+    Uint8 b;
+    Uint8 a = 255;
+};
+
+struct UiStyle {
+    std::array<int, 18> fontSizes{{
+        16, 20, 32, 78, 44, 190, 160, 145, 104, 90, 78, 88, 72, 32, 88, 64, 40, 16
+    }};
+    int shadowOffset = 4;
+    int pressedOffset = 2;
+    int ledRadius = 5;
+    int iconSize = 40;
+    int iconTextureSize = 96;
+    Uint8 ledOuterAlpha = 54;
+    Uint8 ledInnerAlpha = 128;
+    int sideMargin = 16;
+    int titleHeight = 104;
+    int bpmPanelY = 110;
+    int bpmPanelHeight = 196;
+    int detailWaveY = 316;
+    int detailWaveHeight = 210;
+    int overviewY = 536;
+    int overviewHeight = 92;
+    int controlsY = 642;
+    int controlsHeight = 116;
+    int controlsGap = 8;
+    int browserRowsY = 142;
+    int browserRowHeight = 82;
+    int browserRowGap = 8;
+    Color background{0, 0, 0};
+    Color hairline{43, 43, 43};
+    Color label{154, 160, 166};
+    Color text{255, 255, 255};
+    Color orange{255, 154, 31};
+    Color red{255, 59, 48};
+    Color buttonTop{43, 43, 43};
+    Color buttonBottom{12, 12, 12};
+    Color buttonPressedTop{28, 28, 28};
+    Color buttonPressedBottom{5, 5, 5};
+    Color buttonBorder{76, 76, 76};
+    Color buttonShadow{0, 0, 0};
+    Color waveformCenter{34, 34, 34};
+    Color ledOff{12, 12, 12};
+    Color ledOffBorder{58, 58, 58};
+    std::array<Color, 4> hotCueColors{{
+        {255, 59, 48}, {255, 154, 31}, {255, 214, 10}, {52, 208, 88}
+    }};
+};
+
+enum class FontRole : std::size_t {
+    Micro,
+    Label,
+    Button,
+    HotCueButton,
+    Track,
+    BpmInteger,
+    BpmIntegerCompact,
+    BpmIntegerSmall,
+    BpmDecimal,
+    BpmDecimalCompact,
+    BpmDecimalSmall,
+    Tempo,
+    TempoCompact,
+    Percent,
+    Time,
+    TimeCompact,
+    Milliseconds,
+    Tab,
+    Count
+};
+
+enum class IconKind {
+    Play,
+    Pause,
+    Loop,
+    BendLeft,
+    BendRight,
+    Folder,
+    Track,
+    Alert,
+    Count
+};
+
+constexpr UiStyle kStyle{};
+// Theme-dependent colors; everything else comes from kStyle.
+Color gAccent{255, 154, 31};
+Color gWaveLow{30, 75, 255};
+Color gWaveMid{255, 154, 31};
+Color gWaveHigh{255, 255, 255};
+
+void applyTheme(int index) {
+    const Theme& theme = kThemes[wrapThemeIndex(index)];
+    gAccent = {theme.accent.r, theme.accent.g, theme.accent.b};
+    gWaveLow = {theme.low.r, theme.low.g, theme.low.b};
+    gWaveMid = {theme.mid.r, theme.mid.g, theme.mid.b};
+    gWaveHigh = {theme.high.r, theme.high.g, theme.high.b};
+}
+static_assert(kStyle.fontSizes.size() == static_cast<std::size_t>(FontRole::Count));
+constexpr std::array<const char*, static_cast<std::size_t>(IconKind::Count)> kIconFiles{{
+    "play.svg", "pause.svg", "loop.svg", "bend-left.svg", "bend-right.svg",
+    "folder.svg", "track.svg", "alert.svg"
+}};
+constexpr std::array<const char*, 4> kTempoRangeLabels{{
+    "±6", "±10", "±16", "WIDE"
+}};
+constexpr std::size_t kTextCacheLimit = 384;
+
+struct TextKey {
+    std::string text;
+    int fontRole = 0;
+    Uint32 color = 0;
+
+    bool operator==(const TextKey& other) const noexcept {
+        return fontRole == other.fontRole && color == other.color && text == other.text;
+    }
+};
+
+struct TextKeyHash {
+    std::size_t operator()(const TextKey& key) const noexcept {
+        std::size_t hash = std::hash<std::string>{}(key.text);
+        hash ^= static_cast<std::size_t>(key.fontRole) + 0x9e3779b9U + (hash << 6) + (hash >> 2);
+        hash ^= static_cast<std::size_t>(key.color) + 0x9e3779b9U + (hash << 6) + (hash >> 2);
+        return hash;
+    }
+};
+
+struct CachedText {
+    SDL_Texture* texture = nullptr;
+    int width = 0;
+    int height = 0;
+    uint64_t lastUsed = 0;
+};
+
+std::unordered_map<TextKey, CachedText, TextKeyHash> gTextCache;
+SDL_Renderer* gCacheRenderer = nullptr;
+uint64_t gFrameNumber = 0;
+bool gTextErrorLogged = false;
+std::array<SDL_Texture*, static_cast<std::size_t>(IconKind::Count)> gIconTextures{};
+
+Uint32 packedColor(Color color) {
+    return (static_cast<Uint32>(color.r) << 24) |
+           (static_cast<Uint32>(color.g) << 16) |
+           (static_cast<Uint32>(color.b) << 8) | color.a;
+}
+
+void setColor(SDL_Renderer* renderer, Color color) {
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+}
+
+void fillRect(SDL_Renderer* renderer, int x, int y, int width, int height, Color color) {
+    setColor(renderer, color);
+    const SDL_Rect rect{x, y, width, height};
+    SDL_RenderFillRect(renderer, &rect);
+}
+
+void outlineRect(SDL_Renderer* renderer, int x, int y, int width, int height, Color color) {
+    setColor(renderer, color);
+    const SDL_Rect rect{x, y, width, height};
+    SDL_RenderDrawRect(renderer, &rect);
+}
+
+void line(SDL_Renderer* renderer, int x1, int y1, int x2, int y2, Color color) {
+    setColor(renderer, color);
+    SDL_RenderDrawLine(renderer, x1, y1, x2, y2);
+}
+
+Color mix(Color first, Color second, float amount) {
+    const auto channel = [amount](Uint8 a, Uint8 b) {
+        return static_cast<Uint8>(std::clamp(
+            static_cast<int>(a + (static_cast<float>(b) - a) * amount), 0, 255));
+    };
+    return {channel(first.r, second.r), channel(first.g, second.g),
+            channel(first.b, second.b), channel(first.a, second.a)};
+}
+
+void gradientRect(SDL_Renderer* renderer, int x, int y, int width, int height,
+                  Color top, Color bottom) {
+    if (height <= 0) return;
+    for (int row = 0; row < height; ++row) {
+        const float amount = height == 1 ? 0.0f :
+            static_cast<float>(row) / static_cast<float>(height - 1);
+        fillRect(renderer, x, y + row, width, 1, mix(top, bottom, amount));
+    }
+}
+
+void drawDisk(SDL_Renderer* renderer, int centerX, int centerY, int radius, Color color) {
+    setColor(renderer, color);
+    for (int y = -radius; y <= radius; ++y) {
+        const int halfWidth = static_cast<int>(std::sqrt(radius * radius - y * y));
+        SDL_RenderDrawLine(renderer, centerX - halfWidth, centerY + y,
+                           centerX + halfWidth, centerY + y);
+    }
+}
+
+void drawLed(SDL_Renderer* renderer, int centerX, int centerY, Color color, bool on) {
+    if (on) {
+        drawDisk(renderer, centerX, centerY, kStyle.ledRadius + 3,
+                 {color.r, color.g, color.b, kStyle.ledOuterAlpha});
+        drawDisk(renderer, centerX, centerY, kStyle.ledRadius + 1,
+                 {color.r, color.g, color.b, kStyle.ledInnerAlpha});
+        drawDisk(renderer, centerX, centerY, kStyle.ledRadius, color);
+        drawDisk(renderer, centerX, centerY, 2, kStyle.text);
+    } else {
+        drawDisk(renderer, centerX, centerY, kStyle.ledRadius, kStyle.ledOff);
+        setColor(renderer, kStyle.ledOffBorder);
+        SDL_RenderDrawPoint(renderer, centerX, centerY - kStyle.ledRadius);
+    }
+}
+
+using Polygon = std::vector<SDL_FPoint>;
+
+bool readSvgNumber(const std::unordered_map<std::string, std::string>& attributes,
+                   const std::string& name, float& value) {
+    const auto found = attributes.find(name);
+    if (found == attributes.end()) return false;
+    std::istringstream stream(found->second);
+    return static_cast<bool>(stream >> value) && stream.eof();
+}
+
+bool parseSvgPath(const std::string& data, Polygon& polygon) {
+    std::istringstream stream(data);
+    char command = 0;
+    while (stream >> command) {
+        if (command == 'Z' || command == 'z') break;
+        if (command != 'M' && command != 'm' && command != 'L' && command != 'l') {
+            return false;
+        }
+        float x = 0.0f;
+        float y = 0.0f;
+        if (!(stream >> x >> y)) return false;
+        polygon.push_back({x, y});
+    }
+    return polygon.size() >= 3;
+}
+
+bool parseSvgPolygons(const std::string& svg, std::vector<Polygon>& polygons) {
+    if (svg.find("viewBox=\"0 0 24 24\"") == std::string::npos) return false;
+    const std::regex elementPattern(R"svg(<(path|rect|circle|polygon)\b([^>]*)/?>)svg");
+    const std::regex attributePattern(
+        R"attr(([A-Za-z_][A-Za-z0-9_.:-]*)="([^"]*)")attr");
+
+    for (std::sregex_iterator item(svg.begin(), svg.end(), elementPattern), end;
+         item != end; ++item) {
+        const std::string type = (*item)[1].str();
+        const std::string body = (*item)[2].str();
+        std::unordered_map<std::string, std::string> attributes;
+        for (std::sregex_iterator attribute(body.begin(), body.end(), attributePattern);
+             attribute != end; ++attribute) {
+            attributes[(*attribute)[1].str()] = (*attribute)[2].str();
+        }
+
+        Polygon polygon;
+        if (type == "path") {
+            const auto data = attributes.find("d");
+            if (data == attributes.end() || !parseSvgPath(data->second, polygon)) return false;
+        } else if (type == "polygon") {
+            const auto points = attributes.find("points");
+            if (points == attributes.end()) return false;
+            std::string values = points->second;
+            std::replace(values.begin(), values.end(), ',', ' ');
+            std::istringstream stream(values);
+            float x = 0.0f;
+            float y = 0.0f;
+            while (stream >> x >> y) polygon.push_back({x, y});
+            if (!stream.eof() || polygon.size() < 3) return false;
+        } else if (type == "rect") {
+            float x = 0.0f;
+            float y = 0.0f;
+            float width = 0.0f;
+            float height = 0.0f;
+            if (!readSvgNumber(attributes, "x", x) ||
+                !readSvgNumber(attributes, "y", y) ||
+                !readSvgNumber(attributes, "width", width) ||
+                !readSvgNumber(attributes, "height", height) ||
+                width <= 0.0f || height <= 0.0f) return false;
+            polygon = {{x, y}, {x + width, y}, {x + width, y + height}, {x, y + height}};
+        } else {
+            float centerX = 0.0f;
+            float centerY = 0.0f;
+            float radius = 0.0f;
+            if (!readSvgNumber(attributes, "cx", centerX) ||
+                !readSvgNumber(attributes, "cy", centerY) ||
+                !readSvgNumber(attributes, "r", radius) || radius <= 0.0f) return false;
+            for (int point = 0; point < 32; ++point) {
+                const double angle = 2.0 * 3.14159265358979323846 * point / 32.0;
+                polygon.push_back({
+                    centerX + radius * static_cast<float>(std::cos(angle)),
+                    centerY + radius * static_cast<float>(std::sin(angle))
+                });
+            }
+        }
+        polygons.push_back(std::move(polygon));
+    }
+    return !polygons.empty();
+}
+
+bool pointInPolygon(const Polygon& polygon, float x, float y) {
+    bool inside = false;
+    for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const SDL_FPoint& a = polygon[i];
+        const SDL_FPoint& b = polygon[j];
+        if ((a.y > y) != (b.y > y) &&
+            x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+bool createIconTexture(SDL_Renderer* renderer, const fs::path& path,
+                       SDL_Texture*& texture, std::string& error) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        error = "ICON SVG OPEN FAILED: " + path.string();
+        return false;
+    }
+    const std::string svg{std::istreambuf_iterator<char>(file),
+                          std::istreambuf_iterator<char>()};
+    std::vector<Polygon> polygons;
+    if (!parseSvgPolygons(svg, polygons)) {
+        error = "ICON SVG PARSE FAILED: " + path.string();
+        return false;
+    }
+
+    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(
+        0, kStyle.iconTextureSize, kStyle.iconTextureSize, 32, SDL_PIXELFORMAT_RGBA32);
+    if (!surface) {
+        error = std::string("ICON SURFACE CREATE FAILED: ") + SDL_GetError();
+        return false;
+    }
+    const Uint32 clear = SDL_MapRGBA(surface->format, 0, 0, 0, 0);
+    const Uint32 white = SDL_MapRGBA(surface->format, 255, 255, 255, 255);
+    if (SDL_FillRect(surface, nullptr, clear) != 0) {
+        error = std::string("ICON SURFACE CLEAR FAILED: ") + SDL_GetError();
+        SDL_FreeSurface(surface);
+        return false;
+    }
+
+    const bool mustLock = SDL_MUSTLOCK(surface) != 0;
+    if (mustLock && SDL_LockSurface(surface) != 0) {
+        error = std::string("ICON SURFACE LOCK FAILED: ") + SDL_GetError();
+        SDL_FreeSurface(surface);
+        return false;
+    }
+    const float scale = static_cast<float>(kStyle.iconTextureSize) / 24.0f;
+    for (const Polygon& polygon : polygons) {
+        float minX = 24.0f;
+        float minY = 24.0f;
+        float maxX = 0.0f;
+        float maxY = 0.0f;
+        for (const SDL_FPoint& point : polygon) {
+            minX = std::min(minX, point.x);
+            minY = std::min(minY, point.y);
+            maxX = std::max(maxX, point.x);
+            maxY = std::max(maxY, point.y);
+        }
+        const int x0 = std::clamp(static_cast<int>(std::floor(minX * scale)),
+                                  0, kStyle.iconTextureSize - 1);
+        const int y0 = std::clamp(static_cast<int>(std::floor(minY * scale)),
+                                  0, kStyle.iconTextureSize - 1);
+        const int x1 = std::clamp(static_cast<int>(std::ceil(maxX * scale)),
+                                  0, kStyle.iconTextureSize - 1);
+        const int y1 = std::clamp(static_cast<int>(std::ceil(maxY * scale)),
+                                  0, kStyle.iconTextureSize - 1);
+        for (int y = y0; y <= y1; ++y) {
+            auto* row = reinterpret_cast<Uint32*>(
+                static_cast<Uint8*>(surface->pixels) + y * surface->pitch);
+            for (int x = x0; x <= x1; ++x) {
+                if (pointInPolygon(polygon, (x + 0.5f) / scale, (y + 0.5f) / scale)) {
+                    row[x] = white;
+                }
+            }
+        }
+    }
+    if (mustLock) SDL_UnlockSurface(surface);
+
+    texture = SDL_CreateTextureFromSurface(renderer, surface);
+    SDL_FreeSurface(surface);
+    if (!texture) {
+        error = std::string("ICON TEXTURE CREATE FAILED: ") + SDL_GetError();
+        return false;
+    }
+    if (SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND) != 0) {
+        error = std::string("ICON TEXTURE BLEND MODE FAILED: ") + SDL_GetError();
+        SDL_DestroyTexture(texture);
+        texture = nullptr;
+        return false;
+    }
+    return true;
+}
+
+bool loadIconTextures(SDL_Renderer* renderer, std::string& error) {
+    fs::path iconDirectory;
+    char* basePath = SDL_GetBasePath();
+    if (basePath) {
+        iconDirectory = fs::path(basePath) / "assets" / "icons";
+        SDL_free(basePath);
+    }
+    std::error_code ec;
+    if (!fs::is_directory(iconDirectory, ec)) {
+        iconDirectory = fs::current_path() / "assets" / "icons";
+    }
+    for (std::size_t i = 0; i < kIconFiles.size(); ++i) {
+        if (!createIconTexture(renderer, iconDirectory / kIconFiles[i],
+                               gIconTextures[i], error)) {
+            for (SDL_Texture*& loaded : gIconTextures) {
+                if (loaded) SDL_DestroyTexture(loaded);
+                loaded = nullptr;
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+void drawIcon(SDL_Renderer* renderer, IconKind kind, int x, int y, int size, Color color) {
+    SDL_Texture* texture = gIconTextures[static_cast<std::size_t>(kind)];
+    if (!texture) return;
+    if (SDL_SetTextureColorMod(texture, color.r, color.g, color.b) != 0) {
+        SDL_Log("ICON COLOR SET FAILED: %s", SDL_GetError());
+        return;
+    }
+    const SDL_Rect destination{x, y, size, size};
+    if (SDL_RenderCopy(renderer, texture, nullptr, &destination) != 0) {
+        SDL_Log("ICON RENDER FAILED: %s", SDL_GetError());
+    }
+}
+
+struct FontChoice {
+    TTF_Font* font = nullptr;
+    TTF_Font* fallbackFont = nullptr;
+    int cacheRole = 0;
+    bool letterSpaced = false;
+};
+
+bool nextUtf8Character(const std::string& text, std::size_t offset,
+                       std::size_t& length, uint32_t& codepoint) {
+    if (offset >= text.size()) return false;
+    const unsigned char first = static_cast<unsigned char>(text[offset]);
+    if (first < 0x80U) {
+        codepoint = first;
+        length = 1;
+    } else if ((first & 0xE0U) == 0xC0U && offset + 1 < text.size()) {
+        codepoint = first & 0x1FU;
+        length = 2;
+    } else if ((first & 0xF0U) == 0xE0U && offset + 2 < text.size()) {
+        codepoint = first & 0x0FU;
+        length = 3;
+    } else if ((first & 0xF8U) == 0xF0U && offset + 3 < text.size()) {
+        codepoint = first & 0x07U;
+        length = 4;
+    } else {
+        return false;
+    }
+    for (std::size_t i = 1; i < length; ++i) {
+        const unsigned char next = static_cast<unsigned char>(text[offset + i]);
+        if ((next & 0xC0U) != 0x80U) return false;
+        codepoint = (codepoint << 6) | (next & 0x3FU);
+    }
+    return true;
+}
+
+bool fontProvidesCharacter(TTF_Font* font, uint32_t codepoint) {
+    return font && codepoint <= 0xFFFFU &&
+           TTF_GlyphIsProvided(font, static_cast<Uint16>(codepoint)) != 0;
+}
+
+bool fontSupportsText(TTF_Font* font, const std::string& text) {
+    if (!font) return false;
+    for (std::size_t i = 0; i < text.size();) {
+        std::size_t length = 0;
+        uint32_t codepoint = 0;
+        if (!nextUtf8Character(text, i, length, codepoint)) return false;
+        if (!fontProvidesCharacter(font, codepoint)) {
+            return false;
+        }
+        i += length;
+    }
+    return true;
+}
+
+bool isLightRole(FontRole role) {
+    return role == FontRole::Micro || role == FontRole::Label ||
+           role == FontRole::Percent || role == FontRole::Tab;
+}
+
+FontChoice fontFor(AppState& app, FontRole role, const std::string&) {
+    const std::size_t index = static_cast<std::size_t>(role);
+    const bool light = isLightRole(role);
+    TTF_Font* primary = light ? app.lightFonts[index] : app.fonts[index];
+    return {primary, app.fallbackFonts[index],
+            static_cast<int>(index + (light ? app.fonts.size() : 0)), light};
+}
+
+bool textWidth(TTF_Font* font, const std::string& text, int& width) {
+    int height = 0;
+    return TTF_SizeUTF8(font, text.c_str(), &width, &height) == 0;
+}
+
+void evictTextCacheEntry() {
+    if (gTextCache.empty()) return;
+    auto oldest = gTextCache.begin();
+    for (auto it = std::next(gTextCache.begin()); it != gTextCache.end(); ++it) {
+        if (it->second.lastUsed < oldest->second.lastUsed) oldest = it;
+    }
+    SDL_DestroyTexture(oldest->second.texture);
+    gTextCache.erase(oldest);
+}
+
+SDL_Surface* renderGlyphText(TTF_Font* font, TTF_Font* fallbackFont,
+                             const std::string& text, SDL_Color color,
+                             bool letterSpaced, int& width) {
+    struct Glyph {
+        TTF_Font* font;
+        SDL_Surface* surface;
+        int width;
+    };
+    std::vector<Glyph> glyphs;
+    int totalWidth = 0;
+    int ascent = TTF_FontAscent(font);
+    int descent = -TTF_FontDescent(font);
+    for (std::size_t offset = 0; offset < text.size();) {
+        std::size_t length = 0;
+        uint32_t codepoint = 0;
+        if (!nextUtf8Character(text, offset, length, codepoint)) {
+            for (Glyph& item : glyphs) SDL_FreeSurface(item.surface);
+            return nullptr;
+        }
+        const std::string glyph = text.substr(offset, length);
+        TTF_Font* glyphFont = fontProvidesCharacter(font, codepoint)
+            ? font : fallbackFont;
+        if (!fontProvidesCharacter(glyphFont, codepoint)) {
+            for (Glyph& item : glyphs) SDL_FreeSurface(item.surface);
+            return nullptr;
+        }
+        int glyphWidth = 0;
+        int glyphHeight = 0;
+        if (TTF_SizeUTF8(glyphFont, glyph.c_str(), &glyphWidth, &glyphHeight) != 0) {
+            for (Glyph& item : glyphs) SDL_FreeSurface(item.surface);
+            return nullptr;
+        }
+        SDL_Surface* rendered = TTF_RenderUTF8_Blended(glyphFont, glyph.c_str(), color);
+        if (!rendered) {
+            for (Glyph& item : glyphs) SDL_FreeSurface(item.surface);
+            return nullptr;
+        }
+        glyphs.push_back({glyphFont, rendered, glyphWidth});
+        ascent = std::max(ascent, TTF_FontAscent(glyphFont));
+        descent = std::max(descent, -TTF_FontDescent(glyphFont));
+        totalWidth += glyphWidth + (letterSpaced && glyphs.size() > 1 ? 1 : 0);
+        offset += length;
+    }
+    if (glyphs.empty() || totalWidth <= 0) {
+        for (Glyph& item : glyphs) SDL_FreeSurface(item.surface);
+        return nullptr;
+    }
+
+    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(
+        0, totalWidth, ascent + descent, 32, SDL_PIXELFORMAT_RGBA32);
+    if (!surface) {
+        for (Glyph& item : glyphs) SDL_FreeSurface(item.surface);
+        return nullptr;
+    }
+    const Uint32 clear = SDL_MapRGBA(surface->format, 0, 0, 0, 0);
+    if (SDL_FillRect(surface, nullptr, clear) != 0) {
+        SDL_FreeSurface(surface);
+        for (Glyph& item : glyphs) SDL_FreeSurface(item.surface);
+        return nullptr;
+    }
+    int x = 0;
+    for (std::size_t i = 0; i < glyphs.size(); ++i) {
+        Glyph& glyph = glyphs[i];
+        SDL_Rect destination{x, ascent - TTF_FontAscent(glyph.font), 0, 0};
+        const int blitResult = SDL_BlitSurface(glyph.surface, nullptr, surface, &destination);
+        x += glyph.width + (letterSpaced && i + 1 < glyphs.size() ? 1 : 0);
+        SDL_FreeSurface(glyph.surface);
+        if (blitResult != 0) {
+            SDL_FreeSurface(surface);
+            for (std::size_t remaining = i + 1; remaining < glyphs.size(); ++remaining) {
+                SDL_FreeSurface(glyphs[remaining].surface);
+            }
+            return nullptr;
+        }
+    }
+    width = totalWidth;
+    return surface;
+}
+
+CachedText* cachedText(AppState& app, const std::string& text, FontChoice font,
+                       Color color) {
+    TextKey key{text, font.cacheRole, packedColor(color)};
+    const auto existing = gTextCache.find(key);
+    if (existing != gTextCache.end()) {
+        existing->second.lastUsed = gFrameNumber;
+        return &existing->second;
+    }
+
+    const SDL_Color sdlColor{color.r, color.g, color.b, color.a};
+    int width = 0;
+    const bool needsFallback = !fontSupportsText(font.font, text);
+    SDL_Surface* surface = font.letterSpaced || needsFallback
+        ? renderGlyphText(font.font, font.fallbackFont, text, sdlColor,
+                         font.letterSpaced, width)
+        : TTF_RenderUTF8_Blended(font.font, text.c_str(), sdlColor);
+    if (!surface) {
+        if (!gTextErrorLogged) {
+            SDL_Log("TEXT RENDER FAILED: %s", TTF_GetError());
+            gTextErrorLogged = true;
+        }
+        return nullptr;
+    }
+    if (!font.letterSpaced) width = surface->w;
+    SDL_Texture* texture = SDL_CreateTextureFromSurface(app.renderer, surface);
+    const int height = surface->h;
+    SDL_FreeSurface(surface);
+    if (!texture) {
+        if (!gTextErrorLogged) {
+            SDL_Log("TEXT TEXTURE FAILED: %s", SDL_GetError());
+            gTextErrorLogged = true;
+        }
+        return nullptr;
+    }
+
+    if (gTextCache.size() >= kTextCacheLimit) evictTextCacheEntry();
+    const auto inserted = gTextCache.emplace(
+        std::move(key), CachedText{texture, width, height, gFrameNumber});
+    return &inserted.first->second;
+}
+
+enum class TextAlign { Left, Center, Right };
+
+FontRole smallerFontRole(FontRole role) {
+    switch (role) {
+    case FontRole::HotCueButton: return FontRole::Button;
+    case FontRole::Track: return FontRole::Button;
+    case FontRole::Button: return FontRole::Label;
+    case FontRole::Label: return FontRole::Micro;
+    case FontRole::BpmInteger: return FontRole::BpmIntegerCompact;
+    case FontRole::BpmIntegerCompact: return FontRole::BpmIntegerSmall;
+    case FontRole::BpmIntegerSmall: return FontRole::Track;
+    case FontRole::BpmDecimal: return FontRole::BpmDecimalCompact;
+    case FontRole::BpmDecimalCompact: return FontRole::BpmDecimalSmall;
+    case FontRole::BpmDecimalSmall: return FontRole::Percent;
+    case FontRole::Tempo: return FontRole::TempoCompact;
+    case FontRole::TempoCompact: return FontRole::Button;
+    case FontRole::Percent: return FontRole::Micro;
+    case FontRole::Time: return FontRole::TimeCompact;
+    case FontRole::TimeCompact: return FontRole::Track;
+    case FontRole::Milliseconds: return FontRole::Percent;
+    default: return FontRole::Count;
+    }
+}
+
+void drawTextBox(AppState& app, SDL_Rect box, const std::string& value, Color color,
+                 FontRole role, TextAlign alignment = TextAlign::Left,
+                 bool marquee = false) {
+    if (value.empty() || box.w <= 0 || box.h <= 0) return;
+    const auto toLayoutAlignment = [alignment] {
+        if (alignment == TextAlign::Center) return ui::HorizontalAlignment::Center;
+        if (alignment == TextAlign::Right) return ui::HorizontalAlignment::Right;
+        return ui::HorizontalAlignment::Left;
+    };
+    FontRole fittedRole = role;
+    FontChoice font = fontFor(app, fittedRole, value);
+    CachedText* cached = cachedText(app, value, font, color);
+    if (!cached) return;
+    int lineHeight = cached->height;
+    while ((lineHeight > box.h || (cached->width > box.w && !marquee))) {
+        const FontRole smaller = smallerFontRole(fittedRole);
+        if (smaller == FontRole::Count || smaller == fittedRole) break;
+        fittedRole = smaller;
+        font = fontFor(app, fittedRole, value);
+        cached = cachedText(app, value, font, color);
+        if (!cached) return;
+        lineHeight = cached->height;
+    }
+
+    const SDL_Rect sizingParent = marquee && cached->width > box.w
+        ? SDL_Rect{box.x, box.y, std::max(box.w, cached->width), box.h}
+        : box;
+    const ui::FittedTextRect fitted = ui::fitTextRect(
+        sizingParent, cached->width, lineHeight, toLayoutAlignment());
+    const int destinationHeight = std::max(
+        1, static_cast<int>(std::floor(cached->height * fitted.scale)));
+    const int destinationY = box.y + (box.h - destinationHeight) / 2;
+    const int destinationWidth = marquee && cached->width > box.w
+        ? box.w : std::max(1, static_cast<int>(std::floor(cached->width * fitted.scale)));
+    const int destinationX = alignment == TextAlign::Right
+        ? box.x + box.w - destinationWidth
+        : (alignment == TextAlign::Center
+            ? box.x + (box.w - destinationWidth) / 2 : box.x);
+    SDL_Rect destination{destinationX, destinationY,
+                         destinationWidth, destinationHeight};
+    if (!ui::isTextRectContained(box, destination)) {
+        SDL_Log("TEXT RECTANGLE OUTSIDE PARENT");
+        return;
+    }
+
+    if (marquee && cached->width > box.w) {
+        const int sourceWidth = std::max(1, static_cast<int>(
+            std::floor(box.w / fitted.scale)));
+        const int maximumOffset = std::max(0, cached->width - sourceWidth);
+        const int cycle = maximumOffset * 2 + 120;
+        const int phase = cycle > 0
+            ? static_cast<int>((SDL_GetTicks() / 25U) % static_cast<Uint32>(cycle)) : 0;
+        const int offset = phase <= maximumOffset
+            ? phase : std::max(0, maximumOffset * 2 - phase);
+        const SDL_Rect source{offset, 0, sourceWidth, cached->height};
+        if (SDL_RenderCopy(app.renderer, cached->texture, &source, &destination) != 0) {
+            SDL_Log("TEXT RENDER COPY FAILED: %s", SDL_GetError());
+        }
+        return;
+    }
+
+    destination.x = fitted.rect.x;
+    destination.w = fitted.rect.w;
+    if (!ui::isTextRectContained(box, destination)) {
+        SDL_Log("TEXT RECTANGLE OUTSIDE PARENT");
+        return;
+    }
+    if (SDL_RenderCopy(app.renderer, cached->texture, nullptr, &destination) != 0) {
+        SDL_Log("TEXT RENDER COPY FAILED: %s", SDL_GetError());
+    }
+}
+
+struct NumericMeasure {
+    int width = 0;
+    int digitCellWidth = 0;
+};
+
+NumericMeasure measureNumeric(TTF_Font* font, const std::string& value) {
+    int maximumDigitWidth = 0;
+    for (char digit = '0'; digit <= '9'; ++digit) {
+        int width = 0;
+        if (!textWidth(font, std::string(1, digit), width)) return {};
+        maximumDigitWidth = std::max(maximumDigitWidth, width);
+    }
+    int totalWidth = 0;
+    for (char character : value) {
+        int width = maximumDigitWidth;
+        if (character < '0' || character > '9') {
+            if (!textWidth(font, std::string(1, character), width)) return {};
+        }
+        totalWidth += width;
+    }
+    return {totalWidth, maximumDigitWidth};
+}
+
+void drawNumericRun(AppState& app, SDL_Rect parent, int baseline,
+                    const std::string& value, FontRole role, Color color,
+                    TextAlign alignment = TextAlign::Left) {
+    if (value.empty()) return;
+    const FontChoice font = fontFor(app, role, value);
+    if (!font.font) return;
+    const NumericMeasure measure = measureNumeric(font.font, value);
+    if (measure.width <= 0 || measure.width > parent.w) return;
+    int x = parent.x;
+    if (alignment == TextAlign::Center) x += (parent.w - measure.width) / 2;
+    else if (alignment == TextAlign::Right) x += parent.w - measure.width;
+    const int fontHeight = TTF_FontAscent(font.font) - TTF_FontDescent(font.font);
+    int cursor = x;
+    for (char character : value) {
+        const std::string glyph(1, character);
+        CachedText* cached = cachedText(app, glyph, font, color);
+        if (!cached) return;
+        int advance = measure.digitCellWidth;
+        if (character < '0' || character > '9') {
+            if (!textWidth(font.font, glyph, advance)) return;
+        }
+        const SDL_Rect cell{cursor, parent.y, advance, parent.h};
+        const ui::FittedTextRect fitted = ui::fitTextRect(
+            cell, cached->width, cached->height, ui::HorizontalAlignment::Center);
+        SDL_Rect destination = fitted.rect;
+        destination.y = baseline - TTF_FontAscent(font.font) +
+            (fontHeight - destination.h) / 2;
+        if (!ui::isTextRectContained(parent, destination) ||
+            !ui::isTextRectContained(cell, destination)) {
+            SDL_Log("NUMERIC TEXT RECTANGLE OUTSIDE PARENT");
+            return;
+        }
+        if (SDL_RenderCopy(app.renderer, cached->texture, nullptr, &destination) != 0) {
+            SDL_Log("NUMERIC TEXT RENDER FAILED: %s", SDL_GetError());
+            return;
+        }
+        cursor += advance;
+    }
+}
+
+int numericLineHeight(TTF_Font* font) {
+    return TTF_FontAscent(font) - TTF_FontDescent(font);
+}
+
+int numericBaseline(const SDL_Rect& box, TTF_Font* font) {
+    const int ascent = TTF_FontAscent(font);
+    const int lineHeight = numericLineHeight(font);
+    return box.y + (box.h - lineHeight) / 2 + ascent;
+}
+
+void drawBpm(AppState& app, SDL_Rect box, double value) {
+    char buffer[32]{};
+    std::snprintf(buffer, sizeof(buffer), "%.2f", value);
+    const std::string formatted(buffer);
+    const std::size_t dot = formatted.find('.');
+    const std::string integer = formatted.substr(0, dot);
+    const std::string decimal = dot == std::string::npos ? "" : formatted.substr(dot);
+    constexpr std::array<std::pair<FontRole, FontRole>, 3> sizes{{
+        {FontRole::BpmInteger, FontRole::BpmDecimal},
+        {FontRole::BpmIntegerCompact, FontRole::BpmDecimalCompact},
+        {FontRole::BpmIntegerSmall, FontRole::BpmDecimalSmall}
+    }};
+    FontRole integerRole = sizes.back().first;
+    FontRole decimalRole = sizes.back().second;
+    int runWidth = 0;
+    int lineHeight = 0;
+    for (const auto& size : sizes) {
+        const FontChoice integerFont = fontFor(app, size.first, integer);
+        const FontChoice decimalFont = fontFor(app, size.second, decimal);
+        const NumericMeasure integerMeasure = measureNumeric(integerFont.font, integer);
+        const NumericMeasure decimalMeasure = measureNumeric(decimalFont.font, decimal);
+        const int candidateWidth = integerMeasure.width + 3 + decimalMeasure.width;
+        const int candidateHeight = std::max(numericLineHeight(integerFont.font),
+                                             numericLineHeight(decimalFont.font));
+        if (candidateWidth <= box.w && candidateHeight <= box.h) {
+            integerRole = size.first;
+            decimalRole = size.second;
+            runWidth = candidateWidth;
+            lineHeight = candidateHeight;
+            break;
+        }
+    }
+    if (runWidth == 0) {
+        const FontChoice integerFont = fontFor(app, integerRole, integer);
+        const FontChoice decimalFont = fontFor(app, decimalRole, decimal);
+        runWidth = measureNumeric(integerFont.font, integer).width + 3 +
+                   measureNumeric(decimalFont.font, decimal).width;
+        lineHeight = std::max(numericLineHeight(integerFont.font),
+                              numericLineHeight(decimalFont.font));
+    }
+    const int x = box.x + (box.w - runWidth) / 2;
+    const FontChoice integerFont = fontFor(app, integerRole, integer);
+    const int baseline = box.y + (box.h - lineHeight) / 2 +
+                         TTF_FontAscent(integerFont.font);
+    const NumericMeasure integerMeasure = measureNumeric(integerFont.font, integer);
+    drawNumericRun(app, SDL_Rect{x, box.y, integerMeasure.width, box.h},
+                   baseline, integer, integerRole, gAccent);
+    const FontChoice decimalFont = fontFor(app, decimalRole, decimal);
+    drawNumericRun(app, SDL_Rect{x + integerMeasure.width + 3, box.y,
+                                 measureNumeric(decimalFont.font, decimal).width, box.h},
+                   baseline, decimal, decimalRole, gAccent);
+}
+
+void drawTextAtBaseline(AppState& app, SDL_Rect parent, int x, int baseline,
+                        const std::string& value, FontRole role, Color color) {
+    const FontChoice font = fontFor(app, role, value);
+    if (!font.font) return;
+    CachedText* cached = cachedText(app, value, font, color);
+    if (!cached) return;
+    int width = 0;
+    if (!textWidth(font.font, value, width)) return;
+    const int lineHeight = numericLineHeight(font.font);
+    const int y = baseline - TTF_FontAscent(font.font) +
+                  (lineHeight - cached->height) / 2;
+    SDL_Rect destination{x, y, width, cached->height};
+    if (!ui::isTextRectContained(parent, destination)) {
+        SDL_Log("BASELINE TEXT RECTANGLE OUTSIDE PARENT");
+        return;
+    }
+    if (SDL_RenderCopy(app.renderer, cached->texture, nullptr, &destination) != 0) {
+        SDL_Log("BASELINE TEXT RENDER FAILED: %s", SDL_GetError());
+    }
+}
+
+void drawTempo(AppState& app, SDL_Rect box, double tempoPercent) {
+    char buffer[24]{};
+    std::snprintf(buffer, sizeof(buffer), "%+.2f", tempoPercent);
+    const std::string value(buffer);
+    const FontChoice unitFont = fontFor(app, FontRole::Percent, "%");
+    int unitWidth = 0;
+    if (!textWidth(unitFont.font, "%", unitWidth)) return;
+    FontRole role = FontRole::Tempo;
+    FontChoice font = fontFor(app, role, value);
+    NumericMeasure measure = measureNumeric(font.font, value);
+    for (FontRole candidate : {FontRole::Tempo, FontRole::TempoCompact, FontRole::Button}) {
+        const FontChoice candidateFont = fontFor(app, candidate, value);
+        const NumericMeasure candidateMeasure = measureNumeric(candidateFont.font, value);
+        const int lineHeight = std::max(numericLineHeight(candidateFont.font),
+                                        numericLineHeight(unitFont.font));
+        if (candidateMeasure.width + 5 + unitWidth <= box.w && lineHeight <= box.h) {
+            role = candidate;
+            font = candidateFont;
+            measure = candidateMeasure;
+            break;
+        }
+    }
+    const int groupWidth = measure.width + 5 + unitWidth;
+    const int x = box.x + (box.w - groupWidth) / 2;
+    const int baseline = numericBaseline(box, font.font);
+    const Color color = tempoPercent == 0.0 ? kStyle.text : gAccent;
+    drawNumericRun(app, SDL_Rect{x, box.y, measure.width, box.h},
+                   baseline, value, role, color);
+    drawTextAtBaseline(app, box, x + measure.width + 5, baseline, "%",
+                       FontRole::Percent, kStyle.label);
+}
+
+std::string formatTime(uint64_t frames) {
+    const uint64_t seconds = frames / 48000;
+    const uint64_t minutes = seconds / 60;
+    const uint64_t remainder = seconds % 60;
+    char value[24]{};
+    std::snprintf(value, sizeof(value), "%02llu:%02llu",
+                  static_cast<unsigned long long>(minutes),
+                  static_cast<unsigned long long>(remainder));
+    return value;
+}
+
+std::string formatMilliseconds(uint64_t frames) {
+    char value[8]{};
+    const unsigned milliseconds = static_cast<unsigned>((frames % 48000) / 48);
+    std::snprintf(value, sizeof(value), ".%03u", milliseconds);
+    return value;
+}
+
+void drawTimeDisplay(AppState& app, SDL_Rect box, bool showRemaining) {
+    const uint64_t position = app.audio.position();
+    const uint64_t duration = app.audio.frames();
+    const uint64_t value = showRemaining && duration > position
+        ? duration - position : (showRemaining ? 0 : position);
+    const std::string time = formatTime(value);
+    const std::string milliseconds = formatMilliseconds(value);
+    const Color color = kStyle.text;
+    const FontChoice milliFont = fontFor(app, FontRole::Milliseconds, milliseconds);
+    const NumericMeasure milliMeasure = measureNumeric(milliFont.font, milliseconds);
+    constexpr std::array<FontRole, 3> sizes{{
+        FontRole::Time, FontRole::TimeCompact, FontRole::Track
+    }};
+    FontRole role = sizes.back();
+    FontChoice timeFont = fontFor(app, role, time);
+    NumericMeasure timeMeasure = measureNumeric(timeFont.font, time);
+    for (FontRole candidate : sizes) {
+        const FontChoice candidateFont = fontFor(app, candidate, time);
+        const NumericMeasure candidateMeasure = measureNumeric(candidateFont.font, time);
+        const int lineHeight = std::max(numericLineHeight(candidateFont.font),
+                                        numericLineHeight(milliFont.font));
+        if (candidateMeasure.width + 4 + milliMeasure.width <= box.w &&
+            lineHeight <= box.h) {
+            role = candidate;
+            timeFont = candidateFont;
+            timeMeasure = candidateMeasure;
+            break;
+        }
+    }
+    const int groupWidth = timeMeasure.width + 4 + milliMeasure.width;
+    const int x = box.x + (box.w - groupWidth) / 2;
+    const int baseline = numericBaseline(box, timeFont.font);
+    drawNumericRun(app, SDL_Rect{x, box.y, timeMeasure.width, box.h},
+                   baseline, time, role, color);
+    drawNumericRun(app, SDL_Rect{x + timeMeasure.width + 4, box.y,
+                                 milliMeasure.width, box.h},
+                   baseline, milliseconds, FontRole::Milliseconds, color);
+}
+
+Color hotCueColor(int slot) {
+    return kStyle.hotCueColors[static_cast<std::size_t>(slot % 4)];
+}
+
+Color dimColor(Color color, float factor) {
+    return {static_cast<Uint8>(color.r * factor),
+            static_cast<Uint8>(color.g * factor),
+            static_cast<Uint8>(color.b * factor), color.a};
+}
+
+void drawTopTriangle(SDL_Renderer* renderer, int centerX, int y, int width,
+                     int height, Color color) {
+    for (int row = 0; row < height; ++row) {
+        const int rowWidth = std::max(1, width - row * width / height);
+        fillRect(renderer, centerX - rowWidth / 2, y + row, rowWidth, 1, color);
+    }
+}
+
+int frameToWaveX(uint64_t frame, uint64_t position, uint64_t duration,
+                 int x, int width, bool overview, double windowFrames) {
+    if (overview) {
+        if (duration == 0) return x;
+        return x + static_cast<int>(
+            static_cast<double>(frame) / static_cast<double>(duration) * width);
+    }
+    const double leftFrame = static_cast<double>(position) - windowFrames / 2.0;
+    return x + static_cast<int>(
+        (static_cast<double>(frame) - leftFrame) / windowFrames * width);
+}
+
+float peakInRange(const std::vector<WavePoint>& points, std::size_t first,
+                  std::size_t last, float WavePoint::*band) {
+    if (points.empty()) return 0.0f;
+    first = std::min(first, points.size() - 1);
+    last = std::min(std::max(first, last), points.size() - 1);
+    float peak = 0.0f;
+    for (std::size_t i = first; i <= last; ++i) {
+        peak = std::max(peak, points[i].*band);
+    }
+    return peak;
+}
+
+void drawWaveBand(SDL_Renderer* renderer, const std::vector<WavePoint>& points,
+                  int x, int y, int width, int plotHeight, bool overview,
+                  uint64_t position, uint64_t duration, double windowFrames,
+                  float WavePoint::*band, Color baseColor) {
+    const int centerY = y + plotHeight / 2;
+    std::vector<SDL_Rect> columns;
+    columns.reserve(static_cast<std::size_t>(width));
+    const auto drawColumns = [&](Color color) {
+        if (columns.empty()) return;
+        setColor(renderer, color);
+        if (SDL_RenderFillRects(renderer, columns.data(),
+                                static_cast<int>(columns.size())) != 0) {
+            SDL_Log("WAVEFORM RENDER FAILED: %s", SDL_GetError());
+        }
+        columns.clear();
+    };
+    bool previousPlayed = false;
+    for (int column = 0; column < width; ++column) {
+        float amplitude = 0.0f;
+        if (points.empty()) {
+            const float phase = static_cast<float>(column) *
+                (overview ? 0.031f : 0.052f);
+            amplitude = 0.16f + 0.72f * std::abs(std::sin(phase)) *
+                                  std::abs(std::sin(phase * 0.37f));
+        } else {
+            double leftProgress = 0.0;
+            double rightProgress = 1.0;
+            if (overview) {
+                leftProgress = static_cast<double>(column) / width;
+                rightProgress = static_cast<double>(column + 1) / width;
+            } else if (duration > 0) {
+                const double leftFrame = static_cast<double>(position) -
+                                         windowFrames / 2.0 +
+                                         windowFrames * column / width;
+                const double rightFrame = leftFrame + windowFrames / width;
+                leftProgress = std::clamp(leftFrame / duration, 0.0, 1.0);
+                rightProgress = std::clamp(rightFrame / duration, 0.0, 1.0);
+            }
+            const std::size_t first = static_cast<std::size_t>(
+                leftProgress * static_cast<double>(points.size() - 1));
+            const std::size_t last = static_cast<std::size_t>(
+                rightProgress * static_cast<double>(points.size() - 1));
+            amplitude = peakInRange(points, first, last, band);
+        }
+        const int halfHeight = std::clamp(
+            static_cast<int>(amplitude * (plotHeight - 4) * 0.5f),
+            1, std::max(1, plotHeight / 2 - 2));
+        const bool played = overview && duration > 0 &&
+            static_cast<double>(column) / width <=
+                static_cast<double>(position) / duration;
+        if (column > 0 && played != previousPlayed) {
+            drawColumns(overview && !previousPlayed
+                ? dimColor(baseColor, 0.45f) : baseColor);
+        }
+        columns.push_back({x + column, centerY - halfHeight, 1, 2 * halfHeight + 1});
+        previousPlayed = played;
+    }
+    drawColumns(overview && !previousPlayed ? dimColor(baseColor, 0.45f) : baseColor);
+}
+
+void drawDetailBand(SDL_Renderer* renderer, const std::vector<DetailPoint>& points,
+                    int x, int y, int width, int plotHeight, uint64_t position,
+                    double windowFrames, uint8_t DetailPoint::*band, Color color) {
+    const int centerY = y + plotHeight / 2;
+    const double framesPerPoint = 48000.0 / kDetailPointsPerSecond;
+    const double windowLeft = static_cast<double>(position) - windowFrames / 2.0;
+    std::vector<SDL_Rect> columns;
+    columns.reserve(static_cast<std::size_t>(width));
+    for (int column = 0; column < width; ++column) {
+        const double leftFrame = windowLeft + windowFrames * column / width;
+        const double rightFrame = leftFrame + windowFrames / width;
+        if (rightFrame < 0.0) continue;
+        const std::size_t first = static_cast<std::size_t>(
+            std::max(0.0, leftFrame) / framesPerPoint);
+        if (first >= points.size()) break;
+        const std::size_t last = std::clamp<std::size_t>(
+            static_cast<std::size_t>(rightFrame / framesPerPoint), first,
+            points.size() - 1);
+        uint8_t peak = 0;
+        for (std::size_t i = first; i <= last; ++i) peak = std::max(peak, points[i].*band);
+        const int halfHeight = std::clamp(
+            static_cast<int>(peak * (plotHeight - 4) * 0.5f / 255.0f),
+            1, std::max(1, plotHeight / 2 - 2));
+        columns.push_back({x + column, centerY - halfHeight, 1, 2 * halfHeight + 1});
+    }
+    if (columns.empty()) return;
+    setColor(renderer, color);
+    if (SDL_RenderFillRects(renderer, columns.data(),
+                            static_cast<int>(columns.size())) != 0) {
+        SDL_Log("WAVEFORM RENDER FAILED: %s", SDL_GetError());
+    }
+}
+
+void drawWaveTags(AppState& app, int x, int y, int width, int height,
+                  bool overview, uint64_t position, uint64_t duration,
+                  double windowFrames) {
+    SDL_Renderer* renderer = app.renderer;
+    const int tagY = y + 2;
+    for (std::size_t i = 0; i < app.hotCues.size(); ++i) {
+        const int64_t cue = app.hotCues[i];
+        if (cue < 0 || duration == 0) continue;
+        const int cueX = frameToWaveX(static_cast<uint64_t>(cue), position,
+                                      duration, x, width, overview, windowFrames);
+        if (cueX < x || cueX >= x + width) continue;
+        fillRect(renderer, cueX, y, 1, height, hotCueColor(static_cast<int>(i)));
+        const int tabX = std::clamp(cueX - 11, x, x + width - 22);
+        fillRect(renderer, tabX, tagY, 22, 20, hotCueColor(static_cast<int>(i)));
+        drawTextBox(app, SDL_Rect{tabX, tagY, 22, 20},
+                    std::string(1, static_cast<char>('A' + i)),
+                    kStyle.background, FontRole::Tab, TextAlign::Center);
+    }
+
+    if (duration > 0) {
+        const int cueX = frameToWaveX(app.cuePosition, position, duration,
+                                      x, width, overview, windowFrames);
+        if (cueX >= x && cueX < x + width) {
+            line(renderer, cueX, y, cueX, y + height - 1, kStyle.red);
+            drawTopTriangle(renderer, cueX, y, 11, 8, kStyle.red);
+        }
+    }
+
+    if (app.audio.loopActive() && app.audio.loopOut() > app.audio.loopIn() &&
+        duration > 0) {
+        const int loopStart = frameToWaveX(app.audio.loopIn(), position,
+                                           duration, x, width, overview, windowFrames);
+        const int loopEnd = frameToWaveX(app.audio.loopOut(), position,
+                                         duration, x, width, overview, windowFrames);
+        const int left = std::clamp(std::min(loopStart, loopEnd), x, x + width);
+        const int right = std::clamp(std::max(loopStart, loopEnd), x, x + width);
+        if (right > left) {
+            fillRect(renderer, left, y, right - left, height,
+                     {kStyle.orange.r, kStyle.orange.g, kStyle.orange.b, 77});
+            line(renderer, left, y, left, y + height - 1, kStyle.orange);
+            line(renderer, right - 1, y, right - 1, y + height - 1, kStyle.orange);
+        }
+    }
+
+    const int playX = overview && duration > 0
+        ? frameToWaveX(position, position, duration, x, width, true, windowFrames)
+        : x + width / 2;
+    line(renderer, playX, y, playX, y + height - 1, gAccent);
+    line(renderer, playX + 1, y, playX + 1, y + height - 1, gAccent);
+    drawTopTriangle(renderer, playX, y, 12, 8, gAccent);
+}
+
+void drawBeatTicks(AppState& app, int x, int y, int width, int height,
+                   uint64_t position, double windowFrames) {
+    if (app.bpm <= 0.0) return;
+    const double beatFrames = 48000.0 * 60.0 / app.bpm;
+    const double leftFrame = static_cast<double>(position) - windowFrames / 2.0;
+    const int64_t firstBeat = static_cast<int64_t>(std::floor(leftFrame / beatFrames));
+    const int64_t lastBeat = static_cast<int64_t>(
+        std::ceil((leftFrame + windowFrames) / beatFrames));
+    for (int64_t beat = firstBeat; beat <= lastBeat; ++beat) {
+        const double frame = beat * beatFrames;
+        const int beatX = x + static_cast<int>(
+            (frame - leftFrame) / windowFrames * width);
+        if (beatX < x || beatX >= x + width) continue;
+        const bool barStart = beat % 4 == 0;
+        const int tickHeight = barStart ? 28 : 14;
+        const Color color = barStart ? kStyle.text : kStyle.red;
+        fillRect(app.renderer, beatX, y, 2, tickHeight, color);
+        fillRect(app.renderer, beatX, y + height - tickHeight, 2, tickHeight, color);
+        if (barStart && beat != 0 && beat % 32 == 0) {
+            const std::string barNumber = std::to_string(beat / 4 + 1);
+            drawTextBox(app, SDL_Rect{beatX - 16, y + tickHeight, 34, 20},
+                        barNumber, kStyle.label, FontRole::Tab, TextAlign::Center);
+        }
+    }
+}
+
+void drawOverviewRuler(AppState& app, int x, int y, int width,
+                       int height, uint64_t duration) {
+    if (duration == 0) return;
+    const uint64_t durationSeconds = std::min<uint64_t>(duration / 48000, 6ull * 3600);
+    if (durationSeconds == 0) return;
+    uint64_t tickStep = 30;
+    while (durationSeconds / tickStep > 240) tickStep *= 2;
+    const int rulerY = y + height - 20;
+    line(app.renderer, x, rulerY, x + width - 1, rulerY, kStyle.hairline);
+    for (uint64_t second = 0; second <= durationSeconds; second += tickStep) {
+        const int tickX = x + static_cast<int>(
+            static_cast<double>(second) / durationSeconds * width);
+        const bool minuteMark = second % 60 == 0;
+        const int tickHeight = minuteMark ? 10 : 5;
+        line(app.renderer, tickX, rulerY, tickX, rulerY + tickHeight, kStyle.label);
+        if (minuteMark) {
+            const uint64_t remaining = durationSeconds > second
+                ? durationSeconds - second : 0;
+            const std::string label = "-" + formatTime(remaining * 48000).substr(0, 5);
+            const SDL_Rect labelBox{std::max(x, tickX - 40), rulerY + 1, 80, 18};
+            drawTextBox(app, labelBox, label, kStyle.label,
+                        FontRole::Tab, TextAlign::Center);
+        }
+    }
+}
+
+void drawWaveform(AppState& app, int x, int y, int width, int height, bool overview) {
+    const uint64_t position = app.audio.position();
+    const uint64_t duration = app.audio.frames();
+    const double beatFrames = app.bpm > 0.0 ? 48000.0 * 60.0 / app.bpm : 24000.0;
+    const double windowFrames = beatFrames * 32.0;
+    const int plotHeight = overview ? height - 20 : height;
+    fillRect(app.renderer, x, y, width, height, kStyle.background);
+
+    const bool detailReady = !overview && app.detailWaveform &&
+                             !app.detailWaveform->empty();
+    if (detailReady) {
+        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
+                       position, windowFrames, &DetailPoint::low, gWaveLow);
+        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
+                       position, windowFrames, &DetailPoint::mid, gWaveMid);
+        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
+                       position, windowFrames, &DetailPoint::high, gWaveHigh);
+    } else {
+        drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
+                     position, duration, windowFrames, &WavePoint::low, gWaveLow);
+        drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
+                     position, duration, windowFrames, &WavePoint::mid, gWaveMid);
+        drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
+                     position, duration, windowFrames, &WavePoint::high, gWaveHigh);
+    }
+    line(app.renderer, x, y + plotHeight / 2, x + width - 1,
+         y + plotHeight / 2, kStyle.waveformCenter);
+
+    if (!overview) {
+        drawBeatTicks(app, x, y, width, plotHeight, position, windowFrames);
+    } else {
+        drawOverviewRuler(app, x, y, width, height, duration);
+    }
+    drawWaveTags(app, x, y, width, plotHeight, overview,
+                 position, duration, windowFrames);
+}
+
+int drawButtonBase(SDL_Renderer* renderer, int x, int y, int width, int height,
+                   Color accent, bool active, bool pressed, bool filledActive = false) {
+    const int faceY = y + (pressed ? kStyle.pressedOffset : 0);
+    if (!pressed) {
+        fillRect(renderer, x + kStyle.shadowOffset, faceY + kStyle.shadowOffset,
+                 width, height, kStyle.buttonShadow);
+    }
+    Color top = pressed ? kStyle.buttonPressedTop : kStyle.buttonTop;
+    Color bottom = pressed ? kStyle.buttonPressedBottom : kStyle.buttonBottom;
+    if (filledActive && active) {
+        top = accent;
+        bottom = accent;
+    }
+    gradientRect(renderer, x, faceY, width, height, top, bottom);
+    outlineRect(renderer, x, faceY, width, height,
+                active ? accent : kStyle.buttonBorder);
+    line(renderer, x + 2, faceY + 1, x + width - 3, faceY + 1,
+         mix(kStyle.text, top, 0.55f));
+    line(renderer, x + 2, faceY + height - 2, x + width - 3,
+         faceY + height - 2, mix(kStyle.buttonShadow, bottom, 0.35f));
+    return faceY;
+}
+
+void drawButton(AppState& app, int x, int y, int width, int height,
+                IconKind icon, const std::string& label, Color accent,
+                bool active, bool pressed, bool ledOn, bool filledActive = false,
+                FontRole labelRole = FontRole::Button) {
+    const int faceY = drawButtonBase(app.renderer, x, y, width, height,
+                                     accent, active, pressed, filledActive);
+    const bool hasIcon = icon != IconKind::Count;
+    const int iconSize = hasIcon ? std::min(kStyle.iconSize, height - 28) : 0;
+    const int iconGap = hasIcon ? 7 : 0;
+    const FontChoice labelFont = fontFor(app, labelRole, label);
+    int labelWidth = 0;
+    if (!textWidth(labelFont.font, label, labelWidth)) return;
+    const int groupWidth = iconSize + iconGap + labelWidth;
+    const int contentLeft = x + std::max(8, (width - groupWidth - 16) / 2);
+    const int labelX = contentLeft + iconSize + iconGap;
+    if (hasIcon) {
+        const int iconY = faceY + (height - iconSize) / 2;
+        drawIcon(app.renderer, icon, contentLeft, iconY, iconSize,
+                 active ? accent : kStyle.label);
+    }
+    const Color labelColor = filledActive && active
+        ? kStyle.background : (active ? accent : kStyle.text);
+    drawTextBox(app, SDL_Rect{labelX, faceY, labelWidth, height},
+                label, labelColor, labelRole, TextAlign::Center);
+    drawLed(app.renderer, x + width - 13, faceY + height / 2, accent, ledOn);
+}
+
+void drawBadge(AppState& app, SDL_Rect box, const std::string& label,
+               Color accent, bool active, bool outlineOnly = false) {
+    const Color offFace{18, 18, 18};
+    const Color offBorder{58, 58, 58};
+    const Color face = active && !outlineOnly ? accent : offFace;
+    fillRect(app.renderer, box.x, box.y, box.w, box.h, face);
+    outlineRect(app.renderer, box.x, box.y, box.w, box.h,
+                active ? accent : offBorder);
+    const Color text = outlineOnly || !active ? (active ? accent : kStyle.label)
+                                               : kStyle.background;
+    drawTextBox(app, SDL_Rect{box.x + 3, box.y, box.w - 6, box.h},
+                label, text, FontRole::Button, TextAlign::Center);
+}
+
+void drawDeck(AppState& app) {
+    SDL_Renderer* renderer = app.renderer;
+    setColor(renderer, kStyle.background);
+    SDL_RenderClear(renderer);
+
+    std::string title = app.trackName.empty() ? "NO TRACK LOADED" : app.trackName;
+    if (app.pendingLoadRequestId != 0) {
+        const std::string pending = app.pendingTrackPath.stem().u8string();
+        title = (pending.empty() ? std::string("TRACK") : pending) + "  LOADING";
+    }
+    drawTextBox(app, SDL_Rect{kStyle.sideMargin, 0, 620, kStyle.titleHeight},
+                title, kStyle.text, FontRole::Track, TextAlign::Left, true);
+    const bool showRemaining = ((SDL_GetTicks() / 5000U) % 2U) == 0U;
+    drawTextBox(app, SDL_Rect{650, 0, 86, kStyle.titleHeight},
+                showRemaining ? "REMAIN" : "ELAPSED",
+                kStyle.label, FontRole::Label, TextAlign::Center);
+    drawTimeDisplay(app, SDL_Rect{738, 0, 270, kStyle.titleHeight},
+                    showRemaining);
+    line(renderer, 0, kStyle.titleHeight - 1, kWidth - 1,
+         kStyle.titleHeight - 1, kStyle.hairline);
+
+    const uint64_t position = app.audio.position();
+    const uint64_t duration = app.audio.frames();
+    const double effectiveRate = std::clamp(
+        (1.0 + app.tempoPercent / 100.0) * (1.0 + app.bend), 0.01, 2.0);
+    drawTextBox(app, SDL_Rect{24, 110, 470, 20}, "BPM",
+                kStyle.label, FontRole::Label);
+    drawBpm(app, SDL_Rect{24, 130, 500, 176}, app.bpm * effectiveRate);
+    line(renderer, 535, kStyle.bpmPanelY, 535,
+         kStyle.bpmPanelY + kStyle.bpmPanelHeight - 1, kStyle.hairline);
+    drawTextBox(app, SDL_Rect{550, 110, 430, 20}, "TEMPO",
+                kStyle.label, FontRole::Label);
+    drawTempo(app, SDL_Rect{550, 130, 430, 86}, app.tempoPercent);
+    const std::string range = std::string("RANGE ") + kTempoRangeLabels[static_cast<std::size_t>(
+        std::clamp(app.tempoRangeIndex, 0, static_cast<int>(kTempoRangeLabels.size()) - 1))];
+    constexpr int kChipY = 232;
+    constexpr int kChipHeight = 40;
+    drawBadge(app, SDL_Rect{542, kChipY, 152, kChipHeight}, range,
+              gAccent, true);
+    drawBadge(app, SDL_Rect{700, kChipY, 76, kChipHeight},
+              app.masterTempo ? "MT ON" : "MT OFF", gAccent, app.masterTempo);
+    drawBadge(app, SDL_Rect{782, kChipY, 122, kChipHeight},
+              app.quantize ? "QUANTIZE ON" : "QUANTIZE OFF",
+              gAccent, app.quantize);
+    const int hotCueSlot = std::clamp(app.hotCuePage * 4, 0, 7);
+    const std::string hotCueName =
+        std::string(1, static_cast<char>('A' + hotCueSlot)) + " HOT CUE";
+    drawBadge(app, SDL_Rect{910, kChipY, 100, kChipHeight}, hotCueName,
+              kStyle.red, true, true);
+    if (!app.error.empty()) {
+        drawTextBox(app, SDL_Rect{550, 276, 458, 28}, app.error,
+                    kStyle.red, FontRole::Micro);
+    }
+    line(renderer, 0, kStyle.bpmPanelY + kStyle.bpmPanelHeight + 3,
+         kWidth - 1, kStyle.bpmPanelY + kStyle.bpmPanelHeight + 3,
+         kStyle.hairline);
+
+    drawWaveform(app, 0, kStyle.detailWaveY, kWidth, kStyle.detailWaveHeight, false);
+    line(renderer, 0, 530, kWidth - 1, 530, kStyle.hairline);
+    drawWaveform(app, 0, kStyle.overviewY, kWidth, kStyle.overviewHeight, true);
+    line(renderer, 0, 632, kWidth - 1, 632, kStyle.hairline);
+
+    const bool loopActive = app.audio.loopActive();
+    const bool playing = app.audio.playing();
+    const uint64_t cueDistance = position > app.cuePosition
+        ? position - app.cuePosition : app.cuePosition - position;
+    const bool cueAtPoint = duration > 0 && cueDistance <= 480;
+    const bool cueLedOn = app.cuePreview ||
+        (cueAtPoint && ((SDL_GetTicks() / 450U) % 2U == 0U));
+    const int buttonY = kStyle.controlsY;
+    const int buttonHeight = kStyle.controlsHeight;
+    int buttonX = 10;
+    drawButton(app, buttonX, buttonY, 110, buttonHeight, IconKind::Count,
+               "CUE", kStyle.red, cueAtPoint || app.cuePreview,
+               app.cuePreview, cueLedOn, false, FontRole::Button);
+    buttonX += 110 + kStyle.controlsGap;
+    drawButton(app, buttonX, buttonY, 155, buttonHeight,
+               playing ? IconKind::Pause : IconKind::Play,
+               "PLAY", gAccent, playing, playing, playing,
+               false, FontRole::Button);
+    buttonX += 155 + kStyle.controlsGap;
+    drawButton(app, buttonX, buttonY, 132, buttonHeight, IconKind::Loop,
+               "LOOP", gAccent, loopActive, loopActive, loopActive,
+               false, FontRole::Button);
+    buttonX += 132 + kStyle.controlsGap;
+    for (int i = 0; i < 4; ++i) {
+        const int slot = app.hotCuePage * 4 + i;
+        const bool set = app.hotCues[static_cast<std::size_t>(slot)] >= 0;
+        drawButton(app, buttonX, buttonY, 140, buttonHeight, IconKind::Count,
+                   std::string(1, static_cast<char>('A' + (slot % 4))),
+                   hotCueColor(slot), set, false, set, set, FontRole::HotCueButton);
+        buttonX += 140 + kStyle.controlsGap;
+    }
+    const uint64_t underruns = app.audio.underrunCount();
+    if (underruns > 0) {
+        drawIcon(renderer, IconKind::Alert, 930, 614, 20, kStyle.red);
+        drawTextBox(app, SDL_Rect{800, 614, 124, 20},
+                    "UNDERRUNS " + std::to_string(underruns),
+                    kStyle.red, FontRole::Micro, TextAlign::Right);
+    }
+}
+
+void drawBrowser(AppState& app) {
+    SDL_Renderer* renderer = app.renderer;
+    setColor(renderer, kStyle.background);
+    SDL_RenderClear(renderer);
+    drawIcon(renderer, IconKind::Folder, 22, 24, 40, gAccent);
+    drawTextBox(app, SDL_Rect{76, 0, 320, 96},
+                "BROWSER", kStyle.text, FontRole::Track);
+    const std::string browserInfo = app.error.empty()
+        ? app.directory.u8string() : app.error;
+    drawTextBox(app, SDL_Rect{420, 0, 584, 96}, browserInfo,
+                app.error.empty() ? kStyle.label : kStyle.red,
+                FontRole::Label, TextAlign::Right, true);
+    line(renderer, 0, 103, kWidth - 1, 103, kStyle.hairline);
+
+    constexpr int visibleRows = 6;
+    for (int row = 0; row < visibleRows; ++row) {
+        const int index = app.browseOffset + row;
+        if (index >= static_cast<int>(app.entries.size())) break;
+        const auto& entry = app.entries[static_cast<std::size_t>(index)];
+        std::error_code ec;
+        const bool folder = entry.is_directory(ec) && !ec;
+        const int y = 116 + row * 82;
+        const bool selected = index == app.selected;
+        if (selected) {
+            drawButtonBase(renderer, 12, y, 1000, 74,
+                           gAccent, true, false);
+            drawLed(renderer, 32, y + 37, gAccent, true);
+        }
+        const Color color = folder ? gAccent :
+            (selected ? kStyle.text : kStyle.label);
+        const std::string name = entry.path().filename().u8string();
+        drawIcon(renderer, folder ? IconKind::Folder : IconKind::Track,
+                 54, y + 17, 40, folder ? gAccent : kStyle.label);
+        drawTextBox(app, SDL_Rect{108, y, 700, 74},
+                    name, color, FontRole::Track, TextAlign::Left, true);
+        const std::string type = folder ? "FOLDER" : audioFormatName(entry.path());
+        drawTextBox(app, SDL_Rect{836, y, 150, 74},
+                    type, folder ? gAccent : kStyle.label,
+                    FontRole::Label, TextAlign::Right);
+        line(renderer, 12, y + 78, 1012, y + 78, kStyle.hairline);
+    }
+
+    if (app.entries.empty()) {
+        drawTextBox(app, SDL_Rect{48, 170, 920, 100},
+                    "NO AUDIO FILES", kStyle.label,
+                    FontRole::Track, TextAlign::Center);
+    }
+}
+
+void drawThemeOverlay(AppState& app) {
+    constexpr SDL_Rect kPanel{32, 300, 960, 168};
+    fillRect(app.renderer, kPanel.x, kPanel.y, kPanel.w, kPanel.h, kStyle.background);
+    outlineRect(app.renderer, kPanel.x, kPanel.y, kPanel.w, kPanel.h, gAccent);
+    drawTextBox(app, SDL_Rect{kPanel.x + 16, kPanel.y + 8, kPanel.w - 32, 28},
+                "THEME", kStyle.label, FontRole::Label, TextAlign::Center);
+    drawTextBox(app, SDL_Rect{kPanel.x + 16, kPanel.y + 40, kPanel.w - 32, kPanel.h - 56},
+                kThemes[wrapThemeIndex(app.themeIndex)].name, gAccent,
+                FontRole::Time, TextAlign::Center);
+}
+
+std::vector<fs::path> fontCandidates(const std::string& filename,
+                                     bool includeOverride = false) {
+    std::vector<fs::path> candidates;
+    if (includeOverride) {
+        if (const char* overridePath = std::getenv("BRICKDJP_FONT")) {
+            if (*overridePath) candidates.emplace_back(overridePath);
+        }
+    }
+    char* basePath = SDL_GetBasePath();
+    if (basePath) {
+        const fs::path executableDirectory(basePath);
+        SDL_free(basePath);
+        candidates.push_back(executableDirectory / "assets" / "fonts" / filename);
+    }
+    candidates.emplace_back(fs::current_path() / "assets" / "fonts" / filename);
+    if (filename == "NotoSansJP-VF.ttf") {
+        candidates.emplace_back("/userdata/roms/ports/BrickDJP/assets/fonts/NotoSansJP-VF.ttf");
+        candidates.emplace_back("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc");
+        candidates.emplace_back("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc");
+        candidates.emplace_back("/usr/share/fonts/truetype/fonts-japanese-gothic.ttf");
+    }
+    return candidates;
+}
+
+bool openFonts(AppState& app, std::string& error) {
+    const auto findFont = [&error](const std::vector<fs::path>& candidates,
+                                   const std::string& description,
+                                   fs::path& result) {
+        for (const fs::path& candidate : candidates) {
+            std::error_code ec;
+            if (fs::is_regular_file(candidate, ec)) {
+                result = candidate;
+                return true;
+            }
+        }
+        error = description;
+        return false;
+    };
+    fs::path lightPath;
+    fs::path fallbackPath;
+    if (!findFont(fontCandidates("BarlowCondensed-Light.ttf"),
+                  "BARLOW CONDENSED LIGHT FONT NOT FOUND", lightPath) ||
+        !findFont(fontCandidates("NotoSansJP-VF.ttf", true),
+                  "JAPANESE FONT NOT FOUND (SET BRICKDJP_FONT)", fallbackPath)) {
+        return false;
+    }
+    for (std::size_t i = 0; i < app.fonts.size(); ++i) {
+        const int size = kStyle.fontSizes[i];
+        const std::string lightUtf8 = lightPath.u8string();
+        const std::string fallbackUtf8 = fallbackPath.u8string();
+        app.fonts[i] = TTF_OpenFont(lightUtf8.c_str(), size);
+        app.lightFonts[i] = TTF_OpenFont(lightUtf8.c_str(), size);
+        app.fallbackFonts[i] = TTF_OpenFont(fallbackUtf8.c_str(), size);
+        if (!app.fonts[i] || !app.lightFonts[i] || !app.fallbackFonts[i]) {
+            error = std::string("FONT LOAD FAILED: ") + TTF_GetError();
+            for (TTF_Font*& font : app.fonts) {
+                if (font) TTF_CloseFont(font);
+                font = nullptr;
+            }
+            for (TTF_Font*& font : app.lightFonts) {
+                if (font) TTF_CloseFont(font);
+                font = nullptr;
+            }
+            for (TTF_Font*& font : app.fallbackFonts) {
+                if (font) TTF_CloseFont(font);
+                font = nullptr;
+            }
+            return false;
+        }
+        TTF_SetFontHinting(app.fonts[i], TTF_HINTING_LIGHT);
+        TTF_SetFontHinting(app.lightFonts[i], TTF_HINTING_LIGHT);
+        TTF_SetFontHinting(app.fallbackFonts[i], TTF_HINTING_LIGHT);
+        TTF_SetFontStyle(app.fallbackFonts[i], TTF_STYLE_BOLD);
+    }
+    return true;
+}
+
+} // namespace
+
+bool initializeUi(AppState& app, std::string& error) {
+    if (!openFonts(app, error)) return false;
+    if (SDL_SetRenderDrawBlendMode(app.renderer, SDL_BLENDMODE_BLEND) != 0) {
+        error = std::string("RENDER BLEND MODE FAILED: ") + SDL_GetError();
+        shutdownUi(app);
+        return false;
+    }
+    if (!loadIconTextures(app.renderer, error)) {
+        shutdownUi(app);
+        return false;
+    }
+    gCacheRenderer = app.renderer;
+    return true;
+}
+
+void shutdownUi(AppState& app) {
+    for (auto& item : gTextCache) SDL_DestroyTexture(item.second.texture);
+    gTextCache.clear();
+    gCacheRenderer = nullptr;
+    for (SDL_Texture*& texture : gIconTextures) {
+        if (texture) SDL_DestroyTexture(texture);
+        texture = nullptr;
+    }
+    for (TTF_Font*& font : app.fonts) {
+        if (font) TTF_CloseFont(font);
+        font = nullptr;
+    }
+    for (TTF_Font*& font : app.lightFonts) {
+        if (font) TTF_CloseFont(font);
+        font = nullptr;
+    }
+    for (TTF_Font*& font : app.fallbackFonts) {
+        if (font) TTF_CloseFont(font);
+        font = nullptr;
+    }
+}
+
+void renderFrame(AppState& app) {
+    if (gCacheRenderer != app.renderer) {
+        for (auto& item : gTextCache) SDL_DestroyTexture(item.second.texture);
+        gTextCache.clear();
+        gCacheRenderer = app.renderer;
+    }
+    ++gFrameNumber;
+    applyTheme(app.themeIndex);
+    if (app.browsing) drawBrowser(app);
+    else drawDeck(app);
+    if (static_cast<int32_t>(app.themeOverlayUntilMs - SDL_GetTicks()) > 0) {
+        drawThemeOverlay(app);
+    }
+    SDL_RenderPresent(app.renderer);
+}
+
+} // namespace brickdjp

@@ -1,0 +1,429 @@
+#include "core/AppState.h"
+#include "core/MemoryBudget.h"
+#include "core/SessionPersistence.h"
+#include "core/TrackLoader.h"
+#include "input/Input.h"
+#include "ui/Renderer.h"
+
+#include <SDL.h>
+#include <SDL_ttf.h>
+
+#include <array>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <system_error>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+brickdjp::SessionState captureSession(const brickdjp::AppState& app) {
+    brickdjp::SessionState state;
+    state.trackPath = app.trackPath;
+    state.position = app.audio.position();
+    state.bpm = app.bpm;
+    state.originalBpm = app.originalBpm;
+    state.tempoPercent = app.tempoPercent;
+    state.tempoRangeIndex = app.tempoRangeIndex;
+    state.masterTempo = app.masterTempo;
+    state.wasPlaying = app.audio.playing();
+    state.cuePosition = app.cuePosition;
+    state.loopIn = app.loopIn;
+    state.loopOut = app.loopOut;
+    state.loopEnabled = app.audio.loopActive();
+    state.hotCues = app.hotCues;
+    return state;
+}
+
+bool applySession(brickdjp::AppState& app,
+                  const brickdjp::SessionState& state,
+                  uint64_t& restorePosition) {
+    const uint64_t frameCount = app.audio.frames();
+    if (frameCount == 0) return false;
+
+    constexpr std::array<double, 4> tempoRanges{{6.0, 10.0, 16.0, 100.0}};
+    app.bpm = std::clamp(state.bpm, 30.0, 300.0);
+    app.originalBpm = std::clamp(state.originalBpm, 30.0, 300.0);
+    app.tempoRangeIndex = std::clamp(state.tempoRangeIndex, 0, 3);
+    app.tempoPercent = std::clamp(
+        state.tempoPercent, -tempoRanges[static_cast<std::size_t>(app.tempoRangeIndex)],
+        tempoRanges[static_cast<std::size_t>(app.tempoRangeIndex)]);
+    app.masterTempo = state.masterTempo;
+    app.bend = 0.0f;
+    app.cuePosition = std::min(state.cuePosition, frameCount - 1);
+    app.loopIn = std::min(state.loopIn, frameCount - 1);
+    app.loopOut = std::min(state.loopOut, frameCount);
+    for (std::size_t i = 0; i < app.hotCues.size(); ++i) {
+        const int64_t cue = state.hotCues[i];
+        app.hotCues[i] = cue >= 0 && static_cast<uint64_t>(cue) < frameCount
+            ? cue
+            : -1;
+    }
+
+    const float stretchRate = static_cast<float>(1.0 + app.tempoPercent / 100.0);
+    if (!app.audio.setRate(app.masterTempo ? 1.0f : stretchRate,
+                           app.masterTempo, stretchRate)) {
+        app.error = "SESSION TEMPO RESTORE FAILED";
+        return false;
+    }
+    brickdjp::updateWarmTargets(app);
+    const bool loopEnabled = state.loopEnabled && app.loopOut > app.loopIn;
+    if (!app.audio.setLoop(app.loopIn, app.loopOut, loopEnabled)) {
+        app.error = "SESSION LOOP RESTORE FAILED";
+        return false;
+    }
+
+    restorePosition = std::min(state.position, frameCount - 1);
+    if (!app.audio.seek(restorePosition, false)) {
+        app.error = "SESSION POSITION RESTORE FAILED";
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    SDL_Log("STARTUP: application entered main");
+    brickdjp::AppState app;
+    if (argc > 1) {
+        app.musicRoot = fs::path(argv[1]);
+        std::error_code ec;
+        if (!fs::is_directory(app.musicRoot, ec)) app.musicRoot = fs::current_path();
+    }
+
+    SDL_Log("STARTUP: initializing SDL");
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
+        SDL_Log("SDL INIT FAILED: %s", SDL_GetError());
+        return 1;
+    }
+    SDL_version sdlVersion{};
+    SDL_GetVersion(&sdlVersion);
+    SDL_Log("STARTUP: SDL runtime version %u.%u.%u",
+            sdlVersion.major, sdlVersion.minor, sdlVersion.patch);
+    SDL_Log("STARTUP: SDL initialized; video=%s audio=%s",
+            SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none",
+            SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
+    SDL_Log("STARTUP: initializing SDL_ttf");
+    if (TTF_Init() != 0) {
+        SDL_Log("SDL TTF INIT FAILED: %s", TTF_GetError());
+        SDL_Quit();
+        return 1;
+    }
+    SDL_Log("STARTUP: creating window");
+    app.window = SDL_CreateWindow("BrickDJP", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                  brickdjp::kWidth, brickdjp::kHeight,
+                                  SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    if (!app.window) {
+        SDL_Log("WINDOW FAILED: %s", SDL_GetError());
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+    SDL_Log("STARTUP: creating renderer");
+    const char* videoDriver = SDL_GetCurrentVideoDriver();
+    const bool preferSoftware = videoDriver && std::strcmp(videoDriver, "mali") == 0 &&
+                                !std::getenv("SDL_RENDER_DRIVER");
+    if (preferSoftware) {
+        SDL_Log("STARTUP: trying software renderer for mali video");
+        app.renderer = SDL_CreateRenderer(app.window, -1, SDL_RENDERER_SOFTWARE);
+        if (!app.renderer) {
+            SDL_Log("STARTUP: software renderer unavailable: %s", SDL_GetError());
+        }
+    }
+    if (!app.renderer) {
+        app.renderer = SDL_CreateRenderer(app.window, -1,
+                                          SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+        if (!app.renderer) {
+            SDL_Log("STARTUP: accelerated renderer unavailable: %s", SDL_GetError());
+        }
+    }
+    if (!app.renderer) app.renderer = SDL_CreateRenderer(app.window, -1, SDL_RENDERER_SOFTWARE);
+    if (!app.renderer) {
+        SDL_Log("RENDERER FAILED: %s", SDL_GetError());
+        SDL_DestroyWindow(app.window);
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+    SDL_RendererInfo rendererInfo{};
+    if (SDL_GetRendererInfo(app.renderer, &rendererInfo) != 0) {
+        SDL_Log("RENDERER INFO FAILED: %s", SDL_GetError());
+        SDL_DestroyRenderer(app.renderer);
+        SDL_DestroyWindow(app.window);
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+    SDL_Log("STARTUP: renderer=%s flags=0x%x max_texture=%dx%d",
+            rendererInfo.name ? rendererInfo.name : "unknown", rendererInfo.flags,
+            rendererInfo.max_texture_width, rendererInfo.max_texture_height);
+    if (SDL_RenderSetLogicalSize(app.renderer, brickdjp::kWidth, brickdjp::kHeight) != 0) {
+        SDL_Log("RENDERER LOGICAL SIZE FAILED: %s", SDL_GetError());
+        SDL_DestroyRenderer(app.renderer);
+        SDL_DestroyWindow(app.window);
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_Log("STARTUP: loading fonts and icons");
+    std::string startupError;
+    if (!brickdjp::initializeUi(app, startupError)) {
+        SDL_Log("%s", startupError.c_str());
+        SDL_DestroyRenderer(app.renderer);
+        SDL_DestroyWindow(app.window);
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_Log("STARTUP: opening audio device");
+    if (!app.audio.open(app.error)) {
+        SDL_Log("%s", app.error.c_str());
+        brickdjp::shutdownUi(app);
+        SDL_DestroyRenderer(app.renderer);
+        SDL_DestroyWindow(app.window);
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+    SDL_Log("STARTUP: starting decoder thread");
+    if (!app.decoder.start(startupError)) {
+        SDL_Log("%s", startupError.c_str());
+        app.audio.close();
+        brickdjp::shutdownUi(app);
+        SDL_DestroyRenderer(app.renderer);
+        SDL_DestroyWindow(app.window);
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_Log("STARTUP: decoder ready; checking controllers");
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        if (SDL_IsGameController(i)) {
+            app.controller = SDL_GameControllerOpen(i);
+            if (app.controller) break;
+        }
+    }
+    if (app.musicRoot.empty()) {
+        const char* home = std::getenv("HOME");
+        const std::array<fs::path, 3> candidates{{
+            fs::path("/userdata/roms/music"),
+            home ? fs::path(home) / "Music" : fs::path(),
+            fs::current_path()
+        }};
+        std::error_code ec;
+        for (const auto& candidate : candidates) {
+            if (!candidate.empty() && fs::is_directory(candidate, ec)) {
+                app.musicRoot = candidate;
+                break;
+            }
+        }
+        if (app.musicRoot.empty()) app.musicRoot = fs::current_path();
+    }
+    app.directory = app.musicRoot;
+    brickdjp::refreshDirectory(app);
+
+    const fs::path sessionFile = brickdjp::defaultSessionPath();
+    const fs::path runningMarker = fs::path(sessionFile).replace_extension(".running");
+    std::error_code markerError;
+    const bool previousRunAbnormal = fs::exists(runningMarker, markerError);
+    if (previousRunAbnormal) {
+        SDL_Log("STARTUP: previous run ended abnormally; session auto-load skipped");
+    }
+    if (!sessionFile.empty()) {
+        std::error_code ec;
+        fs::create_directories(sessionFile.parent_path(), ec);
+        if (std::FILE* marker = std::fopen(runningMarker.string().c_str(), "w")) {
+            std::fclose(marker);
+        }
+    }
+    brickdjp::SessionState savedSession;
+    const fs::path rangeFile = fs::path(sessionFile).replace_filename("tempo-range.txt");
+    int savedRange = 0;
+    if (!sessionFile.empty() && brickdjp::loadTempoRange(rangeFile, savedRange)) {
+        app.tempoRangeIndex = savedRange;
+    }
+    const fs::path themeFile = fs::path(sessionFile).replace_filename("theme.txt");
+    int savedTheme = 0;
+    if (!sessionFile.empty() && brickdjp::loadThemeIndex(themeFile, savedTheme)) {
+        app.themeIndex = savedTheme;
+    }
+    if (!sessionFile.empty()) {
+        app.detailAnalyzer.setCacheDirectory(sessionFile.parent_path() / "waveform-cache");
+    }
+    std::string sessionError;
+    uint64_t restoreRequestId = 0;
+    uint64_t restorePosition = 0;
+    bool resumeRestoredPlayback = false;
+    SDL_JoystickID startController = -1;
+    SDL_JoystickID selectController = -1;
+    Uint32 exitComboStarted = 0;
+    bool exitComboTiming = false;
+    if (previousRunAbnormal) {
+        app.status = "PREVIOUS RUN ENDED ABNORMALLY - SESSION NOT RESTORED";
+    } else if (brickdjp::loadSessionState(sessionFile, savedSession, sessionError)) {
+        if (brickdjp::loadTrack(app, savedSession.trackPath)) {
+            restoreRequestId = app.pendingLoadRequestId;
+        } else {
+            SDL_Log("SESSION RESTORE REQUEST FAILED: %s", app.error.c_str());
+        }
+    } else if (!sessionError.empty()) {
+        app.error = sessionError;
+        SDL_Log("%s", sessionError.c_str());
+    }
+
+    SDL_Log("STARTUP: entering event loop");
+    auto nextSessionSave = std::chrono::steady_clock::now() +
+                           std::chrono::seconds(1);
+    auto nextMemoryLog = std::chrono::steady_clock::now();
+    while (app.running) {
+        const Uint32 frameStarted = SDL_GetTicks();
+        if (std::chrono::steady_clock::now() >= nextMemoryLog) {
+            nextMemoryLog += std::chrono::seconds(1);
+            const brickdjp::MemoryStatus memory = brickdjp::readMemoryStatus();
+            SDL_Log("MEM: VmRSS=%llu kB VmHWM=%llu kB",
+                    static_cast<unsigned long long>(memory.rssKiB),
+                    static_cast<unsigned long long>(memory.peakRssKiB));
+        }
+        brickdjp::updateTrackLoader(app);
+        if (restoreRequestId != 0 && app.pendingLoadRequestId == 0) {
+            if (app.trackPath == savedSession.trackPath &&
+                applySession(app, savedSession, restorePosition)) {
+                resumeRestoredPlayback = savedSession.wasPlaying;
+                app.status = "SESSION RESTORED";
+            } else if (app.trackPath != savedSession.trackPath) {
+                SDL_Log("SESSION RESTORE TRACK LOAD FAILED: %s", app.error.c_str());
+            }
+            restoreRequestId = 0;
+        }
+        if (resumeRestoredPlayback &&
+            app.audio.position() == restorePosition &&
+            app.audio.ringAvailableBlocks() > 0) {
+            if (app.audio.play()) {
+                resumeRestoredPlayback = false;
+            } else {
+                app.error = "SESSION PLAYBACK RESTORE FAILED";
+                app.status = "SESSION RESTORE ERROR";
+                resumeRestoredPlayback = false;
+            }
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (app.tempoRangeIndex != savedRange && !sessionFile.empty()) {
+            std::string rangeError;
+            if (!brickdjp::saveTempoRange(rangeFile, app.tempoRangeIndex, rangeError)) {
+                SDL_Log("%s", rangeError.c_str());
+            }
+            savedRange = app.tempoRangeIndex;
+        }
+        if (app.themeIndex != savedTheme && !sessionFile.empty()) {
+            std::string themeError;
+            if (!brickdjp::saveThemeIndex(themeFile, app.themeIndex, themeError)) {
+                SDL_Log("%s", themeError.c_str());
+            }
+            savedTheme = app.themeIndex;
+        }
+        if (now >= nextSessionSave) {
+            if (!app.trackPath.empty()) {
+                const brickdjp::SessionState current = captureSession(app);
+                std::string saveError;
+                if (!brickdjp::saveSessionState(sessionFile, current, saveError)) {
+                    app.error = saveError;
+                    SDL_Log("%s", saveError.c_str());
+                    nextSessionSave = now + std::chrono::seconds(5);
+                } else {
+                    nextSessionSave = now + std::chrono::seconds(1);
+                }
+            } else {
+                nextSessionSave = now + std::chrono::seconds(1);
+            }
+        }
+
+        SDL_Event event{};
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) app.running = false;
+            else if (event.type == SDL_KEYDOWN) brickdjp::handleKeyDown(app, event.key);
+            else if (event.type == SDL_KEYUP) brickdjp::handleKeyUp(app, event.key);
+            else if (event.type == SDL_CONTROLLERBUTTONDOWN) {
+                const auto button =
+                    static_cast<SDL_GameControllerButton>(event.cbutton.button);
+                if (button == SDL_CONTROLLER_BUTTON_START) {
+                    startController = event.cbutton.which;
+                } else if (button == SDL_CONTROLLER_BUTTON_BACK) {
+                    selectController = event.cbutton.which;
+                }
+                if (startController >= 0 && startController == selectController) {
+                    if (!exitComboTiming) {
+                        exitComboStarted = SDL_GetTicks();
+                        exitComboTiming = true;
+                    }
+                } else {
+                    exitComboTiming = false;
+                }
+                brickdjp::handleControllerButton(
+                    app, button, true);
+            } else if (event.type == SDL_CONTROLLERBUTTONUP) {
+                const auto button =
+                    static_cast<SDL_GameControllerButton>(event.cbutton.button);
+                if (button == SDL_CONTROLLER_BUTTON_START &&
+                    startController == event.cbutton.which) {
+                    startController = -1;
+                } else if (button == SDL_CONTROLLER_BUTTON_BACK &&
+                           selectController == event.cbutton.which) {
+                    selectController = -1;
+                }
+                if (startController < 0 || startController != selectController) {
+                    exitComboTiming = false;
+                }
+                brickdjp::handleControllerButton(
+                    app, button, false);
+            } else if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
+                if (startController == event.cdevice.which) startController = -1;
+                if (selectController == event.cdevice.which) selectController = -1;
+                exitComboTiming = false;
+            } else if (event.type == SDL_CONTROLLERAXISMOTION) {
+                brickdjp::handleControllerAxis(app, event.caxis);
+            } else if (event.type == SDL_CONTROLLERDEVICEADDED &&
+                       !app.controller && SDL_IsGameController(event.cdevice.which)) {
+                app.controller = SDL_GameControllerOpen(event.cdevice.which);
+            }
+        }
+        if (exitComboTiming && SDL_GetTicks() - exitComboStarted >= 1500U) {
+            app.running = false;
+        }
+        brickdjp::updateInputRepeat(app, SDL_GetTicks());
+        brickdjp::renderFrame(app);
+        if ((rendererInfo.flags & SDL_RENDERER_PRESENTVSYNC) == 0) {
+            const Uint32 elapsed = SDL_GetTicks() - frameStarted;
+            if (elapsed < 16) SDL_Delay(16 - elapsed);
+        }
+    }
+
+    if (!app.trackPath.empty()) {
+        const brickdjp::SessionState current = captureSession(app);
+        if (!brickdjp::saveSessionState(sessionFile, current, sessionError)) {
+            SDL_Log("%s", sessionError.c_str());
+        }
+    }
+    app.decoder.stop();
+    app.audio.close();
+    if (app.controller) SDL_GameControllerClose(app.controller);
+    brickdjp::shutdownUi(app);
+    SDL_DestroyRenderer(app.renderer);
+    SDL_DestroyWindow(app.window);
+    TTF_Quit();
+    SDL_Quit();
+    std::error_code removeError;
+    fs::remove(runningMarker, removeError);
+    return 0;
+}
