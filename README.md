@@ -6,13 +6,30 @@ tempo nudging, cue points, and folder browsing.
 
 ## Screenshots (1024x768)
 
-| Playing | Looping |
-|---|---|
-| ![Playing](docs/images/ui-playing.png) | ![Loop](docs/images/ui-loop.png) |
+The images below are captured from the current UI with a simulated track.
 
-| Browser | BPM unset ("----") |
+| Playing | BPM unset ("----") |
 |---|---|
-| ![Browser](docs/images/ui-browser.png) | ![BPM unset](docs/images/ui-bpm-unset.png) |
+| ![Playing](docs/images/ui-playing.png) | ![BPM unset](docs/images/ui-bpm-unset.png) |
+
+| Browser |
+|---|
+| ![Browser](docs/images/ui-browser.png) |
+
+### Themes
+
+Choose from 12 themes with Function + Start (next) or Function + Select
+(previous). Hot Cue colors remain fixed across themes.
+
+| CLASSIC CDJ | FUTURE NEON | THE MATRIX HAS YOU... |
+|---|---|---|
+| ![CLASSIC CDJ theme](docs/images/ui-theme-01.png) | ![FUTURE NEON theme](docs/images/ui-theme-02.png) | ![THE MATRIX HAS YOU theme](docs/images/ui-theme-03.png) |
+| ICE ICE BABY | SUNSET BOULEVARD | VAMPIRE AFTER DARK |
+| ![ICE ICE BABY theme](docs/images/ui-theme-04.png) | ![SUNSET BOULEVARD theme](docs/images/ui-theme-05.png) | ![VAMPIRE AFTER DARK theme](docs/images/ui-theme-06.png) |
+| HOT DOG STAND | BLUE MONDAY | GRAPE ESCAPE |
+| ![HOT DOG STAND theme](docs/images/ui-theme-07.png) | ![BLUE MONDAY theme](docs/images/ui-theme-08.png) | ![GRAPE ESCAPE theme](docs/images/ui-theme-09.png) |
+| TOXIC WASTE DISPOSAL | MINT CONDITION | MONO LISA |
+| ![TOXIC WASTE DISPOSAL theme](docs/images/ui-theme-10.png) | ![MINT CONDITION theme](docs/images/ui-theme-11.png) | ![MONO LISA theme](docs/images/ui-theme-12.png) |
 
 ## Build
 
