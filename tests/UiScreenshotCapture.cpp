@@ -90,7 +90,7 @@ bool prepareMockTrack(brickdjp::AppState& app, std::string& error) {
     return true;
 }
 
-bool saveBmp(brickdjp::AppState& app, const fs::path& path) {
+bool saveBmp(brickdjp::AppState& app, const fs::path& path, bool checkLoopIcon) {
     brickdjp::renderFrame(app, false);
     SDL_Surface* image = SDL_CreateRGBSurfaceWithFormat(
         0, brickdjp::kWidth, brickdjp::kHeight, 32, SDL_PIXELFORMAT_RGBA32);
@@ -101,16 +101,29 @@ bool saveBmp(brickdjp::AppState& app, const fs::path& path) {
     const int readResult = SDL_RenderReadPixels(
         app.renderer, nullptr, SDL_PIXELFORMAT_RGBA32, image->pixels, image->pitch);
     const std::string outputPath = path.u8string();
-    const int saveResult = readResult == 0
+    bool iconValid = true;
+    if (readResult == 0 && checkLoopIcon) {
+        const auto lit = [image](int x, int y) {
+            const auto* row = reinterpret_cast<const Uint32*>(
+                static_cast<const Uint8*>(image->pixels) + y * image->pitch);
+            Uint8 r, g, b, a;
+            SDL_GetRGBA(row[x], image->format, &r, &g, &b, &a);
+            return r > 100 && g > 100 && b > 100;
+        };
+        iconValid = lit(381, 694) && lit(402, 704) &&
+                    !lit(381, 704) && !lit(402, 694);
+        if (!iconValid) std::cerr << "LOOP arrow bends are incorrect\n";
+    }
+    const int saveResult = readResult == 0 && iconValid
         ? SDL_SaveBMP(image, outputPath.c_str()) : -1;
     if (readResult != 0) {
         std::cerr << "Could not read screenshot pixels: " << SDL_GetError() << '\n';
-    } else if (saveResult != 0) {
+    } else if (iconValid && saveResult != 0) {
         std::cerr << "Could not save " << path.string() << ": " << SDL_GetError() << '\n';
     }
     SDL_FreeSurface(image);
     SDL_RenderPresent(app.renderer);
-    return readResult == 0 && saveResult == 0;
+    return readResult == 0 && iconValid && saveResult == 0;
 }
 
 enum class CaptureState {
@@ -126,7 +139,7 @@ enum class CaptureState {
 
 bool captureState(SDL_Window* window, SDL_Renderer* renderer,
                   const fs::path& outputDirectory, CaptureState state,
-                  int themeIndex = -1) {
+                  int themeIndex = -1, bool checkLoopIcon = false) {
     brickdjp::AppState app;
     app.window = window;
     app.renderer = renderer;
@@ -240,7 +253,7 @@ bool captureState(SDL_Window* window, SDL_Renderer* renderer,
                 if (state != CaptureState::Normal && !browser) {
                     SDL_Delay(100);
                 }
-                captured = saveBmp(app, outputDirectory / filename);
+                captured = saveBmp(app, outputDirectory / filename, checkLoopIcon);
                 if (captured && themeIndex == 0) {
                     const Uint64 start = SDL_GetPerformanceCounter();
                     constexpr int kFrames = 60;
@@ -262,7 +275,7 @@ bool captureState(SDL_Window* window, SDL_Renderer* renderer,
 
 int main(int argc, char** argv) {
     if (argc != 2 && argc != 3) {
-        std::cerr << "Usage: brickdjp_ui_capture <output-directory> [browser|browser-tabs|browser-long]\n";
+        std::cerr << "Usage: brickdjp_ui_capture <output-directory> [browser|browser-tabs|browser-long|loop-icon-check]\n";
         return 2;
     }
 
@@ -300,13 +313,16 @@ int main(int argc, char** argv) {
     if (result == 0 && argc == 3) {
         const std::string selection = argv[2];
         CaptureState state = CaptureState::Browser;
+        const bool checkLoopIcon = selection == "loop-icon-check";
         if (selection == "browser-tabs") state = CaptureState::BrowserTabs;
         else if (selection == "browser-long") state = CaptureState::BrowserLong;
+        else if (checkLoopIcon) state = CaptureState::Normal;
         else if (selection != "browser") {
             std::cerr << "Unknown capture state: " << selection << '\n';
             result = 2;
         }
-        if (result == 0 && !captureState(window, renderer, outputDirectory, state))
+        if (result == 0 && !captureState(window, renderer, outputDirectory, state, -1,
+                                         checkLoopIcon))
             result = 1;
     }
     if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,

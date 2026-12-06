@@ -1139,11 +1139,13 @@ void drawWaveTags(AppState& app, int x, int y, int width, int height,
                                       duration, x, width, overview, windowFrames);
         if (cueX < x || cueX >= x + width) continue;
         fillRect(renderer, cueX, y, 1, height, hotCueColor(static_cast<int>(i)));
-        const int tabX = std::clamp(cueX - 11, x, x + width - 22);
-        fillRect(renderer, tabX, tagY, 22, 20, hotCueColor(static_cast<int>(i)));
-        drawTextBox(app, SDL_Rect{tabX, tagY, 22, 20},
+        constexpr int tagWidth = 30;
+        constexpr int tagHeight = 28;
+        const int tabX = std::clamp(cueX - tagWidth / 2, x, x + width - tagWidth);
+        fillRect(renderer, tabX, tagY, tagWidth, tagHeight, hotCueColor(static_cast<int>(i)));
+        drawTextBox(app, SDL_Rect{tabX, tagY, tagWidth, tagHeight},
                     std::string(1, static_cast<char>('A' + i)),
-                    kStyle.background, FontRole::Tab, TextAlign::Center);
+                    kStyle.background, FontRole::Label, TextAlign::Center);
     }
 
     if (duration > 0) {
@@ -1305,7 +1307,9 @@ void drawButton(AppState& app, int x, int y, int width, int height,
     int labelWidth = 0;
     if (!textWidth(labelFont.font, label, labelWidth)) return;
     const int groupWidth = iconSize + iconGap + labelWidth;
-    const int contentLeft = x + std::max(8, (width - groupWidth - 16) / 2);
+    const bool hotCue = labelRole == FontRole::HotCueButton;
+    const int contentLeft = hotCue ? x + (width - groupWidth) / 2
+                                   : x + std::max(8, (width - groupWidth - 16) / 2);
     const int labelX = contentLeft + iconSize + iconGap;
     if (hasIcon) {
         const int iconY = faceY + (height - iconSize) / 2;
@@ -1314,9 +1318,9 @@ void drawButton(AppState& app, int x, int y, int width, int height,
     }
     const Color labelColor = filledActive && active
         ? kStyle.background : (active ? accent : kStyle.text);
-    drawTextBox(app, SDL_Rect{labelX, faceY, labelWidth, height},
+    drawTextBox(app, SDL_Rect{labelX, faceY - (hotCue ? 5 : 0), labelWidth, height},
                 label, labelColor, labelRole, TextAlign::Center);
-    drawLed(app.renderer, x + width - 13, faceY + height / 2, accent, ledOn);
+    if (!hotCue) drawLed(app.renderer, x + width - 13, faceY + height / 2, accent, ledOn);
 }
 
 void drawBadge(AppState& app, SDL_Rect box, const std::string& label,
@@ -1342,9 +1346,9 @@ void drawDeck(AppState& app) {
     drawTextBox(app, SDL_Rect{kStyle.sideMargin, 0, 620, kStyle.titleHeight},
                 title, kStyle.text, FontRole::Track, TextAlign::Left, true);
     const bool showRemaining = ((SDL_GetTicks() / 5000U) % 2U) == 0U;
-    drawTextBox(app, SDL_Rect{650, 0, 86, kStyle.titleHeight},
+    drawTextBox(app, SDL_Rect{636, 0, 100, kStyle.titleHeight},
                 showRemaining ? "REMAIN" : "ELAPSED",
-                kStyle.label, FontRole::Label, TextAlign::Center);
+                kStyle.text, FontRole::Button, TextAlign::Center);
     drawTimeDisplay(app, SDL_Rect{738, 0, 270, kStyle.titleHeight},
                     showRemaining);
     line(renderer, 0, kStyle.titleHeight - 1, kWidth - 1,
@@ -1354,14 +1358,14 @@ void drawDeck(AppState& app) {
     const uint64_t duration = app.audio.frames();
     const double effectiveRate = std::clamp(
         (1.0 + app.tempoPercent / 100.0) * (1.0 + app.bend), 0.01, 2.0);
-    drawTextBox(app, SDL_Rect{24, 110, 470, 20}, "BPM",
-                kStyle.label, FontRole::Label);
+    drawTextBox(app, SDL_Rect{24, 106, 470, 26}, "BPM",
+                kStyle.text, FontRole::Label);
     drawBpm(app, SDL_Rect{24, 130, 500, 176},
             app.bpmModel.set ? app.bpm * effectiveRate : 0.0);
     line(renderer, 535, kStyle.bpmPanelY, 535,
          kStyle.bpmPanelY + kStyle.bpmPanelHeight - 1, kStyle.hairline);
-    drawTextBox(app, SDL_Rect{550, 110, 430, 20}, "TEMPO",
-                kStyle.label, FontRole::Label);
+    drawTextBox(app, SDL_Rect{550, 106, 430, 26}, "TEMPO",
+                kStyle.text, FontRole::Label);
     drawTempo(app, SDL_Rect{550, 130, 430, 86}, app.tempoPercent);
     const std::string range = std::string("RANGE ") + kTempoRangeLabels[static_cast<std::size_t>(
         std::clamp(app.tempoRangeIndex, 0, static_cast<int>(kTempoRangeLabels.size()) - 1))];
@@ -1416,26 +1420,26 @@ void drawDeck(AppState& app) {
     const int buttonY = kStyle.controlsY;
     const int buttonHeight = kStyle.controlsHeight;
     int buttonX = 10;
-    drawButton(app, buttonX, buttonY, 110, buttonHeight, IconKind::Count,
+    drawButton(app, buttonX, buttonY, 145, buttonHeight, IconKind::Count,
                "CUE", kStyle.red, cueAtPoint || app.cuePreview,
                app.cuePreview, cueLedOn, false, FontRole::Button);
-    buttonX += 110 + kStyle.controlsGap;
-    drawButton(app, buttonX, buttonY, 155, buttonHeight,
+    buttonX += 145 + kStyle.controlsGap;
+    drawButton(app, buttonX, buttonY, 185, buttonHeight,
                playing ? IconKind::Pause : IconKind::Play,
                "PLAY", gAccent, playing, playing, playing,
                false, FontRole::Button);
-    buttonX += 155 + kStyle.controlsGap;
-    drawButton(app, buttonX, buttonY, 132, buttonHeight, IconKind::Loop,
+    buttonX += 185 + kStyle.controlsGap;
+    drawButton(app, buttonX, buttonY, 150, buttonHeight, IconKind::Loop,
                "LOOP", gAccent, loopActive, loopActive, loopInSet,
                false, FontRole::Button);
-    buttonX += 132 + kStyle.controlsGap;
+    buttonX += 150 + kStyle.controlsGap;
     for (int i = 0; i < 4; ++i) {
         const int slot = app.hotCuePage * 4 + i;
         const bool set = app.hotCues[static_cast<std::size_t>(slot)] >= 0;
-        drawButton(app, buttonX, buttonY, 140, buttonHeight, IconKind::Count,
+        drawButton(app, buttonX, buttonY, 119, buttonHeight, IconKind::Count,
                    std::string(1, static_cast<char>('A' + slot)),
                    hotCueColor(slot), set, false, set, set, FontRole::HotCueButton);
-        buttonX += 140 + kStyle.controlsGap;
+        buttonX += 119 + kStyle.controlsGap;
     }
     const uint64_t underruns = app.audio.underrunCount();
     if (underruns > 0) {

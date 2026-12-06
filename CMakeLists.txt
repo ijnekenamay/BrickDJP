@@ -88,6 +88,8 @@ else()
     set(BRICKDJP_SDL2_TTF_TARGET PkgConfig::SDL2_TTF)
 endif()
 target_compile_options(brickdjp PRIVATE -Wall -Wextra -Wpedantic)
+file(GLOB_RECURSE BRICKDJP_ASSETS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/*")
+set_property(TARGET brickdjp APPEND PROPERTY LINK_DEPENDS ${BRICKDJP_ASSETS})
 add_custom_command(TARGET brickdjp POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/assets"
@@ -123,7 +125,12 @@ if(BUILD_TESTING)
     target_link_libraries(brickdjp_ui_capture PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
         ${BRICKDJP_SDL2_TARGET}
         ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads SoundTouch)
+    add_dependencies(brickdjp_ui_capture brickdjp)
     target_compile_options(brickdjp_ui_capture PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME brickdjp_loop_icon
+        COMMAND brickdjp_ui_capture "${CMAKE_CURRENT_BINARY_DIR}/test-fixtures/ui-check" loop-icon-check)
+    set_tests_properties(brickdjp_loop_icon PROPERTIES
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 
     add_executable(brickdjp_audio_test
         tests/AudioStreamingTest.cpp
