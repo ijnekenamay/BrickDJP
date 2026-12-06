@@ -45,6 +45,8 @@ add_executable(brickdjp
     src/audio/AudioEngine.cpp
     src/core/SessionPersistence.cpp
     src/core/BpmStore.cpp
+    src/core/CueStore.cpp
+    src/core/Browser.cpp
     src/core/TrackLoader.cpp
     src/core/MemoryBudget.cpp
     src/decode/DecodeThread.cpp
@@ -93,6 +95,10 @@ add_custom_command(TARGET brickdjp POST_BUILD
 )
 
 if(BUILD_TESTING)
+    add_executable(brickdjp_input_map_doc tests/InputMapDocumentation.cpp)
+    target_include_directories(brickdjp_input_map_doc PRIVATE src)
+    add_test(NAME brickdjp_input_map_documentation
+        COMMAND brickdjp_input_map_doc --check "${CMAKE_SOURCE_DIR}/README.md")
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test-fixtures")
     configure_file(tests/fixtures/tone.mp3
         "${CMAKE_CURRENT_BINARY_DIR}/test-fixtures/tone.mp3" COPYONLY)
@@ -101,6 +107,7 @@ if(BUILD_TESTING)
 
     add_executable(brickdjp_ui_capture
         tests/UiScreenshotCapture.cpp
+        src/core/Browser.cpp
         src/audio/AudioEngine.cpp
         src/core/MemoryBudget.cpp
         src/decode/DecodeThread.cpp
@@ -221,10 +228,14 @@ if(BUILD_TESTING)
     )
     add_executable(brickdjp_load_tx_test
         tests/TrackLoadTransactionTest.cpp
+        src/core/Browser.cpp
+        src/input/Input.cpp
+        src/core/SessionPersistence.cpp
         src/audio/AudioEngine.cpp
         src/core/MemoryBudget.cpp
         src/core/TrackLoader.cpp
         src/core/BpmStore.cpp
+        src/core/CueStore.cpp
         src/decode/DecodeThread.cpp
         src/decode/DetailAnalyzer.cpp
         src/decode/DecoderFactory.cpp
@@ -239,7 +250,8 @@ if(BUILD_TESTING)
         Threads::Threads SoundTouch)
     target_compile_options(brickdjp_load_tx_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME brickdjp_load_transaction
-        COMMAND brickdjp_load_tx_test "${CMAKE_CURRENT_BINARY_DIR}/test-fixtures")
+        COMMAND brickdjp_load_tx_test "${CMAKE_CURRENT_BINARY_DIR}/test-fixtures"
+                "${CMAKE_SOURCE_DIR}/tests/fixtures/session-v1.state")
     set_tests_properties(brickdjp_load_transaction PROPERTIES
         ENVIRONMENT "SDL_AUDIODRIVER=dummy"
         FIXTURES_REQUIRED m4a_fixtures
@@ -283,9 +295,57 @@ if(BUILD_TESTING)
     target_include_directories(brickdjp_bpm_test PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_bpm_test PRIVATE ${BRICKDJP_SDL2_TARGET} Threads::Threads)
     add_test(NAME brickdjp_bpm_tap COMMAND brickdjp_bpm_test)
+    add_executable(brickdjp_deck_feature_test
+        tests/DeckFeatureTest.cpp
+        src/core/CueStore.cpp
+        src/decode/DetailAnalyzer.cpp
+        src/decode/DecoderFactory.cpp
+        src/decode/FlacDecoder.cpp
+        src/decode/Mp3Decoder.cpp
+        src/decode/M4aDecoder.cpp
+        src/decode/WavDecoder.cpp
+    )
+    target_include_directories(brickdjp_deck_feature_test PRIVATE src third_party/dr_libs)
+    target_link_libraries(brickdjp_deck_feature_test PRIVATE ${BRICKDJP_SDL2_TARGET}
+        Threads::Threads)
+    add_test(NAME brickdjp_deck_features COMMAND brickdjp_deck_feature_test)
+    add_executable(brickdjp_warm_jump_test
+        tests/WarmJumpTest.cpp
+        src/audio/AudioEngine.cpp
+    )
+    target_include_directories(brickdjp_warm_jump_test PRIVATE src)
+    target_compile_definitions(brickdjp_warm_jump_test PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(brickdjp_warm_jump_test PRIVATE ${BRICKDJP_SDL2_TARGET}
+        Threads::Threads)
+    add_test(NAME brickdjp_warm_jump COMMAND brickdjp_warm_jump_test)
+    set_tests_properties(brickdjp_warm_jump PROPERTIES
+        ENVIRONMENT "SDL_AUDIODRIVER=dummy")
     add_executable(brickdjp_input_test tests/InputRepeatTest.cpp)
     target_include_directories(brickdjp_input_test PRIVATE src)
     add_test(NAME brickdjp_input_repeat COMMAND brickdjp_input_test)
+    get_target_property(BRICKDJP_INPUT_TEST_SOURCES brickdjp_load_tx_test SOURCES)
+    list(REMOVE_ITEM BRICKDJP_INPUT_TEST_SOURCES tests/TrackLoadTransactionTest.cpp)
+    add_executable(brickdjp_input_controller_test tests/InputControllerTest.cpp
+        ${BRICKDJP_INPUT_TEST_SOURCES})
+    target_include_directories(brickdjp_input_controller_test PRIVATE src third_party/dr_libs)
+    target_link_libraries(brickdjp_input_controller_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
+        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads SoundTouch)
+    add_test(NAME brickdjp_input_controller COMMAND brickdjp_input_controller_test)
+    set_tests_properties(brickdjp_input_controller PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+    add_executable(brickdjp_audio_boundary_test tests/AudioBoundaryTest.cpp
+        ${BRICKDJP_INPUT_TEST_SOURCES})
+    target_include_directories(brickdjp_audio_boundary_test PRIVATE src third_party/dr_libs)
+    target_link_libraries(brickdjp_audio_boundary_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
+        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads SoundTouch)
+    add_test(NAME brickdjp_audio_boundary COMMAND brickdjp_audio_boundary_test)
+    add_executable(brickdjp_browser_test tests/BrowserTest.cpp
+        src/ui/Renderer.cpp ${BRICKDJP_INPUT_TEST_SOURCES})
+    target_include_directories(brickdjp_browser_test PRIVATE src third_party/dr_libs)
+    target_link_libraries(brickdjp_browser_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
+        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads SoundTouch)
+    add_test(NAME brickdjp_browser COMMAND brickdjp_browser_test)
+    set_tests_properties(brickdjp_browser PROPERTIES
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
     add_executable(brickdjp_session_test
         tests/SessionPersistenceTest.cpp
         src/core/SessionPersistence.cpp

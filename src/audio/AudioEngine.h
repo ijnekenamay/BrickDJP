@@ -72,8 +72,10 @@ public:
     bool audioThreadPriorityEnabled() const noexcept;
 
 private:
+    friend struct AudioEngineTestAccess;
     static void audioCallback(void* userdata, Uint8* output, int length) noexcept;
     void render(Uint8* output, int length) noexcept;
+    void smoothTransition(int16_t* output, std::size_t frames) noexcept;
     bool post(const AudioCommand& command) noexcept;
     const AudioBlock* currentBlock() noexcept;
     std::size_t advanceSourceFrames(std::size_t frames) noexcept;
@@ -89,6 +91,10 @@ private:
     double warmOffset_ = 0.0;
     WarmWindow activeWarmWindow_{};
     double phase_ = 0.0;
+    uint64_t fadeInFrames_ = 0;
+    std::array<int16_t, 2> lastOutput_{};
+    std::array<int16_t, 2> transitionFrom_{};
+    bool awaitingAudio_ = false;
     uint64_t renderGeneration_ = 0;
     float rate_ = 1.0f;
     float tempoRate_ = 1.0f;

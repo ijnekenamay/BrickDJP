@@ -1,5 +1,7 @@
 #include "audio/AudioEngine.h"
 
+#include "audio/AudioFade.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -388,6 +390,24 @@ void AudioEngine::recordUnderrun(uint32_t silentFrames) noexcept {
     entry.sequence.store(sequence * 2, std::memory_order_release);
 }
 
+void AudioEngine::smoothTransition(int16_t* output, std::size_t frames) noexcept {
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        if (fadeInFrames_ == 0) {
+            lastOutput_[0] = output[(frames - 1) * kChannels];
+            lastOutput_[1] = output[(frames - 1) * kChannels + 1];
+            return;
+        }
+        const float gain = seekFadeInGain(fadeInFrames_);
+        for (std::size_t channel = 0; channel < kChannels; ++channel) {
+            const std::size_t index = frame * kChannels + channel;
+            const float sample = output[index] * gain + transitionFrom_[channel] * (1.0f - gain);
+            output[index] = static_cast<int16_t>(std::clamp(sample, -32768.0f, 32767.0f));
+            lastOutput_[channel] = output[index];
+        }
+        if (fadeInFrames_ > 0) --fadeInFrames_;
+    }
+}
+
 void AudioEngine::render(Uint8* output, int length) noexcept {
     std::memset(output, 0, static_cast<std::size_t>(length));
 
@@ -399,6 +419,8 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
             activeWarmSlot_ = kWarmCacheSlotCount;
         }
         renderGeneration_ = requestedGeneration;
+        transitionFrom_ = lastOutput_;
+        fadeInFrames_ = kMicroFadeFrames;
         const AudioBlock* queuedBlock = ring_.front();
         while (queuedBlock && queuedBlock->generation != requestedGeneration) {
             ring_.pop();
@@ -509,6 +531,8 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
     }
 
     if (!playing_) {
+        smoothTransition(reinterpret_cast<int16_t*>(output),
+                         static_cast<std::size_t>(length / kBytesPerFrame));
         playingRequested_.store(false, std::memory_order_relaxed);
         return;
     }
@@ -518,6 +542,8 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
     std::size_t produced = 0;
     const uint64_t totalFrames = framesSnapshot_.load(std::memory_order_relaxed);
     const bool loopEnabled = loopActiveRequested_.load(std::memory_order_relaxed);
+    const uint64_t loopInValue = loopIn_.load(std::memory_order_relaxed);
+    const uint64_t loopOutValue = loopOut_.load(std::memory_order_relaxed);
     const uint64_t markedEnd = streamEnded(renderGeneration_)
         ? eofFrame_.load(std::memory_order_acquire)
         : UINT64_MAX;
@@ -582,7 +608,8 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
                 positionSnapshot_.store(terminalFrame, std::memory_order_relaxed);
                 break;
             }
-            const float gain = fadeGain(sourcePosition);
+            const float gain = fadeGain(sourcePosition) *
+                loopBoundaryGain(sourcePosition, loopInValue, loopOutValue, loopEnabled);
             for (int channel = 0; channel < kChannels; ++channel) {
                 const std::size_t sampleIndex =
                     produced * kChannels + static_cast<std::size_t>(channel);
@@ -618,6 +645,9 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
             : ring_.peekFrame(blockOffset_);
         const int16_t* nextSamples = ring_.peekFrame(blockOffset_ + 1);
         const int16_t* afterNextSamples = ring_.peekFrame(blockOffset_ + 2);
+        const float gain = fadeGain(static_cast<double>(position)) *
+            loopBoundaryGain(static_cast<double>(position), loopInValue,
+                             loopOutValue, loopEnabled);
         for (int channel = 0; channel < kChannels; ++channel) {
             const std::size_t channelIndex = static_cast<std::size_t>(channel);
             const float p0 = static_cast<float>(previousSamples[channelIndex]);
@@ -635,8 +665,7 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
                 (t3 - t2) * (p3 - p1) * 0.5f;
             out[produced * kChannels + channelIndex] =
                 static_cast<int16_t>(std::clamp(
-                    value * fadeGain(static_cast<double>(position)),
-                    -32768.0f, 32767.0f));
+                    value * gain, -32768.0f, 32767.0f));
         }
         positionSnapshot_.store(position, std::memory_order_relaxed);
 
@@ -647,6 +676,12 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
         pendingAdvance_ = advanceSourceFrames(pendingAdvance_);
     }
 
+    if (awaitingAudio_ && produced > 0) {
+        transitionFrom_ = lastOutput_;
+        fadeInFrames_ = kMicroFadeFrames;
+    }
+    awaitingAudio_ = produced < outputFrames && !streamEnded(renderGeneration_);
+    smoothTransition(out, outputFrames);
     if (!playing_) {
         playingRequested_.store(false, std::memory_order_relaxed);
         return;

@@ -72,8 +72,15 @@ and writes it to the `LOAD:` lines of `log.txt`. Recoverable decoder read
 failures are replaced with silence; unrecoverable source failures drain buffered
 audio and fade out. Session state is atomically saved once per second under
 `$XDG_STATE_HOME/brickdjp/session.state` (or `$HOME/.local/state/brickdjp/`) and
-restored on startup. The Linux launcher retries a crashed process at most three
-times:
+restored on startup.
+
+Hot Cues A-H and loop settings are saved per track; older v1 session data is
+migrated when no cue cache exists. If saving fails, `SAVE FAILED - SD CARD
+ERROR` remains visible and pending track edits are retried every five seconds
+and once on exit. Pending edits are held in memory and are lost if the final
+retry also fails.
+
+The Linux launcher retries a crashed process at most three times:
 
 ```sh
 sh scripts/run-brickdjp.sh
@@ -133,28 +140,70 @@ Third-party component and license references are listed in
 | [ / ] / Backspace | Set loop in / out / exit loop |
 | Escape | Quit |
 
-SDL game-controller input is also enabled.
+SDL game-controller input is also enabled. The following table is generated from
+`src/input/input_map.h` by `brickdjp_input_map_doc --write README.md`.
+
+The browser scans folders on a worker thread. L2/R2 jump to the first item of
+the previous/next populated tab, without wrapping; L1/R1 move one page.
+Folders remain before tracks. Folder selections and scroll positions are saved
+by name and restored after restart. Long selected names scroll; other names are
+clipped on the right.
+
+<!-- input-map:start -->
 
 | Controller (printed labels) | Deck | Browser |
 |---|---|---|
-| A | Play / pause | Open folder / load track (returns to deck) |
-| B (hold) | Cue | Parent folder / close |
-| D-pad Up / Down | Tempo + / - (0.1%) | Scroll list |
-| Function + D-pad Up / Down | Tempo 0.02% | - |
-| D-pad Left / Right | Beat jump | - |
-| L / R | Pitch bend | Scroll 10 rows |
-| Start | Open browser | Close |
-| Select (tap) | Cycle tempo range ±6 → ±10 → ±16 → WIDE (saved, restored at launch) | - |
-| Function + Start / Function + Select | Next / previous UI theme (12 themes; name shown 1.5 s; saved) | Same |
-| X | **Tap BPM** | - |
-| Y | Quantize on/off | - |
-| R3 (right-stick click) | Hot Cue page A-D / E-H | - |
-| Function + X / Function + Y | BPM x2 / ÷2 | - |
-| Function + L / R | BPM -0.01 / +0.01 | - |
-| Select (held) + L / R | BPM -0.1 / +0.1 | - |
-| Function + D-pad Left / Right | Beat-grid phase -1 ms / +1 ms | - |
-| Select (held) + D-pad Left / Right | Beat-grid phase -10 ms / +10 ms | - |
-| Function + B (hold 1 s) | Clear BPM back to "----" (confirmation shown) | - |
+| A | Play / pause | Open folder / load track |
+| B | Cue / hold to preview | Parent folder / close |
+| X | Tap BPM | - |
+| Y | Toggle Quantize | - |
+| D-pad Up | Tempo + | Scroll up |
+| D-pad Down | Tempo - | Scroll down |
+| D-pad Left | Beat jump backward | - |
+| D-pad Right | Beat jump forward | - |
+| L1 | Pitch bend - | Previous page |
+| R1 | Pitch bend + | Next page |
+| L2 | - | Previous group |
+| L2 + A | Hot Cue A / E | - |
+| L2 + B | Hot Cue B / F | - |
+| L2 + X | Hot Cue C / G | - |
+| L2 + Y | Hot Cue D / H | - |
+| R2 | Loop IN / OUT / EXIT / RELOOP (release) | Next group |
+| Right stick Up | Loop length x2 | - |
+| Right stick Down | Loop length /2 | - |
+| Right stick Left | Select fewer beats | - |
+| Right stick Right | Select more beats | - |
+| R3 | Hot Cue page A-D / E-H | - |
+| Select | Cycle tempo range | - |
+| Start | Open browser | Close browser |
+| Function + Up | Fine tempo +0.02% | - |
+| Function + Down | Fine tempo -0.02% | - |
+| Function + Left | Grid -1 ms (hold: -10 ms) | - |
+| Function + Right | Grid +1 ms (hold: +10 ms) | - |
+| Function + L1 | BPM -0.01 (hold: -0.1) | - |
+| Function + R1 | BPM +0.01 (hold: +0.1) | - |
+| Function + X | BPM x2 | - |
+| Function + Y | BPM /2 | - |
+| Function + L2 + A | Delete Hot Cue A / E | - |
+| Function + L2 + B | Delete Hot Cue B / F | - |
+| Function + L2 + X | Delete Hot Cue C / G | - |
+| Function + L2 + Y | Delete Hot Cue D / H | - |
+| Function + B (hold 1 s) | Clear BPM | - |
+| Function + Start | Next theme | Next theme |
+| Function + Select | Previous theme | Previous theme |
+| Start + Select (hold 1.5 s) | Quit | Quit |
+
+<!-- input-map:end -->
+
+Hot Cue A-D use fixed colors (red / orange / yellow / green) and stay on the
+waveform. L2 + face stores an empty slot at the current position (quantized to
+the nearest beat when BPM and Quantize are on) or jumps to a stored slot;
+Function + L2 + face deletes it. R2 alone cycles the loop: IN, OUT/start, EXIT, RELOOP. Manual
+IN/OUT looping works without BPM; ×2 / ÷2 and Beat Loop require BPM and otherwise
+show "SET BPM". Hot Cues and the loop range are saved per track under
+`conf/cue-cache/` (tmp → rename; corrupt or wrong-version files read as unset).
+Loop and jump edges use a 2 ms sample-accurate micro-fade in both Master Tempo
+modes, and the loop/IN/OUT regions stay in the warm cache for instant triggering.
 
 BPM is not auto-detected. A track without a stored BPM shows "----" and the
 BPM-dependent features (beat-grid ticks, Quantize, Beat Jump) are disabled; using

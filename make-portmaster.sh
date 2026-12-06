@@ -166,9 +166,12 @@ adds it as \`UserdataMusic\` in the browser. Session state is saved under
 Select cycles the tempo range (±6, ±10, ±16, WIDE); the last range is restored.
 Function+Start / Function+Select switch the UI theme (12 themes, saved).
 BPM is set by tapping X (not auto-detected; unset tracks show "----"). Function+X / Y
-= BPM x2 / ÷2, Function+L / R = BPM ±0.01, Select+L / R = BPM ±0.1,
-Function+D-pad Left / Right = grid ±1 ms, Select+D-pad Left / Right = grid ±10 ms,
+= BPM x2 / ÷2, Function+L / R = BPM ±0.01 (hold for ±0.1),
+Function+D-pad Left / Right = grid ±1 ms (hold for ±10 ms),
 Function+B held 1 s = clear BPM. BPM is stored per track in \`conf/bpm-cache/\`.
+L2+face buttons store or trigger Hot Cues; Function+L2+face deletes them.
+R2 tap cycles loop IN / OUT / EXIT / RELOOP. Right stick up/down changes loop length,
+left/right selects beat-jump length; R3 switches the Hot Cue page.
 Supported formats: WAV, MP3, FLAC, M4A (AAC-LC / HE-AAC) and AAC (ADTS).
 AAC decoding uses the dynamically linked \`libs.aarch64/libfdk-aac.so.2\`.
 

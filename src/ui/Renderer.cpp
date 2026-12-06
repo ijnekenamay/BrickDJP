@@ -76,8 +76,9 @@ struct UiStyle {
     Color waveformCenter{34, 34, 34};
     Color ledOff{12, 12, 12};
     Color ledOffBorder{58, 58, 58};
-    std::array<Color, 4> hotCueColors{{
-        {255, 59, 48}, {255, 154, 31}, {255, 214, 10}, {52, 208, 88}
+    std::array<Color, 8> hotCueColors{{
+        {255, 59, 48}, {255, 154, 31}, {255, 214, 10}, {52, 208, 88},
+        {77, 217, 255}, {61, 123, 255}, {179, 107, 255}, {255, 46, 147}
     }};
 };
 
@@ -992,7 +993,7 @@ void drawTimeDisplay(AppState& app, SDL_Rect box, bool showRemaining) {
 }
 
 Color hotCueColor(int slot) {
-    return kStyle.hotCueColors[static_cast<std::size_t>(slot % 4)];
+    return kStyle.hotCueColors[static_cast<std::size_t>(slot)];
 }
 
 Color dimColor(Color color, float factor) {
@@ -1374,9 +1375,7 @@ void drawDeck(AppState& app) {
     drawBadge(app, SDL_Rect{782, kChipY, 122, kChipHeight},
               quantizeOn ? "QUANTIZE ON" : "QUANTIZE OFF",
               gAccent, quantizeOn);
-    const int hotCueSlot = std::clamp(app.hotCuePage * 4, 0, 7);
-    const std::string hotCueName =
-        std::string(1, static_cast<char>('A' + hotCueSlot)) + " HOT CUE";
+    const std::string hotCueName = app.hotCuePage == 0 ? "HOT CUE A-D" : "HOT CUE E-H";
     drawBadge(app, SDL_Rect{910, kChipY, 100, kChipHeight}, hotCueName,
               kStyle.red, true, true);
     const bool loadFailureShown = !app.loadFailure.empty() &&
@@ -1392,6 +1391,10 @@ void drawDeck(AppState& app) {
     } else if (!app.error.empty()) {
         drawTextBox(app, SDL_Rect{550, 276, 458, 28}, app.error,
                     kStyle.red, FontRole::Micro);
+    } else {
+        drawTextBox(app, SDL_Rect{550, 276, 458, 28},
+                    "BEAT JUMP " + std::to_string(1 << std::clamp(app.beatJumpIndex, 0, 5)),
+                    kStyle.label, FontRole::Micro);
     }
     line(renderer, 0, kStyle.bpmPanelY + kStyle.bpmPanelHeight + 3,
          kWidth - 1, kStyle.bpmPanelY + kStyle.bpmPanelHeight + 3,
@@ -1403,6 +1406,7 @@ void drawDeck(AppState& app) {
     line(renderer, 0, 632, kWidth - 1, 632, kStyle.hairline);
 
     const bool loopActive = app.audio.loopActive();
+    const bool loopInSet = app.loopStage != LoopStage::None;
     const bool playing = app.audio.playing();
     const uint64_t cueDistance = position > app.cuePosition
         ? position - app.cuePosition : app.cuePosition - position;
@@ -1422,14 +1426,14 @@ void drawDeck(AppState& app) {
                false, FontRole::Button);
     buttonX += 155 + kStyle.controlsGap;
     drawButton(app, buttonX, buttonY, 132, buttonHeight, IconKind::Loop,
-               "LOOP", gAccent, loopActive, loopActive, loopActive,
+               "LOOP", gAccent, loopActive, loopActive, loopInSet,
                false, FontRole::Button);
     buttonX += 132 + kStyle.controlsGap;
     for (int i = 0; i < 4; ++i) {
         const int slot = app.hotCuePage * 4 + i;
         const bool set = app.hotCues[static_cast<std::size_t>(slot)] >= 0;
         drawButton(app, buttonX, buttonY, 140, buttonHeight, IconKind::Count,
-                   std::string(1, static_cast<char>('A' + (slot % 4))),
+                   std::string(1, static_cast<char>('A' + slot)),
                    hotCueColor(slot), set, false, set, set, FontRole::HotCueButton);
         buttonX += 140 + kStyle.controlsGap;
     }
@@ -1442,52 +1446,128 @@ void drawDeck(AppState& app) {
     }
 }
 
+void drawControlLegend(AppState& app) {
+    SDL_Renderer* renderer = app.renderer;
+    if (app.functionDown || (!app.browsing && app.leftTriggerDown)) {
+        const SDL_Rect legend{8, 740, 1008, 24};
+        fillRect(renderer, legend.x, legend.y, legend.w, legend.h, kStyle.background);
+        std::string text;
+        if (app.functionDown && !app.leftTriggerDown) {
+            text = "FN: UP/DOWN TEMPO  LEFT/RIGHT GRID  L1/R1 BPM  X/Y x2 /2  B CLEAR  START/SELECT THEME";
+        } else {
+            const char first = app.hotCuePage == 0 ? 'A' : 'E';
+            text = app.functionDown ? "FN+L2 DELETE: " : "L2 HOT CUE: ";
+            text += "A=" + std::string(1, first) + "  B=" + std::string(1, first + 1) +
+                    "  X=" + std::string(1, first + 2) + "  Y=" + std::string(1, first + 3);
+        }
+        drawTextBox(app, legend, text, kStyle.text, FontRole::Label, TextAlign::Center);
+    }
+}
+
+void drawBrowserName(AppState& app, SDL_Rect box, const std::string& value,
+                     Color color, bool selected) {
+    if (value.empty()) return;
+    CachedText* text = cachedText(app, value, fontFor(app, FontRole::Track, value), color);
+    if (!text || text->width <= 0 || text->height <= 0) return;
+    const double scale = std::min(1.0, static_cast<double>(box.h) / text->height);
+    const int sourceWidth = std::min(text->width, std::max(1, static_cast<int>(box.w / scale)));
+    const int maxOffset = text->width - sourceWidth;
+    int offset = 0;
+    if (selected && maxOffset > 0) {
+        const uint32_t travel = static_cast<uint32_t>(maxOffset * 25);
+        const uint32_t cycle = travel * 2 + 1600;
+        const uint32_t phase = SDL_GetTicks() % cycle;
+        if (phase > 800 && phase < 800 + travel) offset = static_cast<int>((phase - 800) / 25);
+        else if (phase >= 800 + travel && phase < 1600 + travel) offset = maxOffset;
+        else if (phase >= 1600 + travel) offset = maxOffset - static_cast<int>((phase - 1600 - travel) / 25);
+    }
+    const SDL_Rect source{offset, 0, sourceWidth, text->height};
+    const int height = std::max(1, static_cast<int>(text->height * scale));
+    const SDL_Rect dest{box.x, box.y + (box.h - height) / 2,
+                        std::max(1, static_cast<int>(sourceWidth * scale)), height};
+    if (SDL_RenderCopy(app.renderer, text->texture, &source, &dest) != 0)
+        SDL_Log("TEXT RENDER COPY FAILED: %s", SDL_GetError());
+}
+
 void drawBrowser(AppState& app) {
     SDL_Renderer* renderer = app.renderer;
     setColor(renderer, kStyle.background);
     SDL_RenderClear(renderer);
-    drawIcon(renderer, IconKind::Folder, 22, 24, 40, gAccent);
-    drawTextBox(app, SDL_Rect{76, 0, 320, 96},
-                "BROWSER", kStyle.text, FontRole::Track);
-    const std::string browserInfo = app.error.empty()
-        ? app.directory.u8string() : app.error;
-    drawTextBox(app, SDL_Rect{420, 0, 584, 96}, browserInfo,
-                app.error.empty() ? kStyle.label : kStyle.red,
-                FontRole::Label, TextAlign::Right, true);
-    line(renderer, 0, 103, kWidth - 1, 103, kStyle.hairline);
+    std::string folder = app.directory.filename().u8string();
+    if (folder.empty()) folder = app.directory.u8string();
+    drawTextBox(app, SDL_Rect{16, 0, 780, kBrowserHeaderHeight},
+                folder, kStyle.text, FontRole::Label, TextAlign::Left, true);
+    const std::string count = std::to_string(app.entries.empty() ? 0 : app.selected + 1) +
+                              "/" + std::to_string(app.entries.size());
+    drawTextBox(app, SDL_Rect{810, 0, 190, kBrowserHeaderHeight},
+                count, kStyle.label, FontRole::Label, TextAlign::Right);
+    line(renderer, 0, kBrowserHeaderHeight - 1, kWidth - 1, kBrowserHeaderHeight - 1,
+         kStyle.hairline);
 
-    constexpr int visibleRows = 6;
+    const int visibleRows = browserVisibleRows();
     for (int row = 0; row < visibleRows; ++row) {
         const int index = app.browseOffset + row;
         if (index >= static_cast<int>(app.entries.size())) break;
         const auto& entry = app.entries[static_cast<std::size_t>(index)];
-        std::error_code ec;
-        const bool folder = entry.is_directory(ec) && !ec;
-        const int y = 116 + row * 82;
+        const bool folderEntry = entry.directory;
+        const int y = kBrowserHeaderHeight + row * kBrowserRowHeight;
         const bool selected = index == app.selected;
         if (selected) {
-            drawButtonBase(renderer, 12, y, 1000, 74,
+            drawButtonBase(renderer, 12, y, 988, 74,
                            gAccent, true, false);
             drawLed(renderer, 32, y + 37, gAccent, true);
         }
-        const Color color = folder ? gAccent :
+        const Color color = folderEntry ? gAccent :
             (selected ? kStyle.text : kStyle.label);
-        const std::string name = entry.path().filename().u8string();
-        drawIcon(renderer, folder ? IconKind::Folder : IconKind::Track,
-                 54, y + 17, 40, folder ? gAccent : kStyle.label);
-        drawTextBox(app, SDL_Rect{108, y, 700, 74},
-                    name, color, FontRole::Track, TextAlign::Left, true);
-        const std::string type = folder ? "FOLDER" : audioFormatName(entry.path());
-        drawTextBox(app, SDL_Rect{836, y, 150, 74},
-                    type, folder ? gAccent : kStyle.label,
+        drawIcon(renderer, folderEntry ? IconKind::Folder : IconKind::Track,
+                 54, y + 17, 40, folderEntry ? gAccent : kStyle.label);
+        drawBrowserName(app, SDL_Rect{108, y, 700, 74}, entry.name, color, selected);
+        const fs::path entryPath = app.directory / fs::u8path(entry.name);
+        const bool current = !folderEntry && entryPath == app.trackPath;
+        const std::string type = current ? "再生中" :
+            (folderEntry ? "FOLDER" : audioFormatName(entryPath));
+        drawTextBox(app, SDL_Rect{822, y, 162, 74},
+                    type, folderEntry || current ? gAccent : kStyle.label,
                     FontRole::Label, TextAlign::Right);
-        line(renderer, 12, y + 78, 1012, y + 78, kStyle.hairline);
+        line(renderer, 12, y + 78, 1000, y + 78, kStyle.hairline);
     }
-
     if (app.entries.empty()) {
         drawTextBox(app, SDL_Rect{48, 170, 920, 100},
-                    "NO AUDIO FILES", kStyle.label,
+                    app.browserLoading ? "LOADING" :
+                    (app.error.empty() ? "NO AUDIO FILES" : app.error),
+                    app.error.empty() ? kStyle.label : kStyle.red,
                     FontRole::Track, TextAlign::Center);
+    }
+    const int listHeight = visibleRows * kBrowserRowHeight;
+    fillRect(renderer, 1010, kBrowserHeaderHeight, 4, listHeight, kStyle.hairline);
+    if (!app.entries.empty()) {
+        const int thumbHeight = std::max(12, static_cast<int>(
+            static_cast<int64_t>(listHeight) * std::min<int>(visibleRows, app.entries.size()) /
+            app.entries.size()));
+        const int maxOffset = std::max(1, static_cast<int>(app.entries.size()) - visibleRows);
+        const int thumbY = kBrowserHeaderHeight +
+            (listHeight - thumbHeight) * app.browseOffset / maxOffset;
+        fillRect(renderer, 1009, thumbY, 6, thumbHeight, gAccent);
+    }
+    static constexpr const char* labels[kBrowserGroupCount] = {
+        "1","2","3","4","5","6","7","8","9",
+        "A","B","C","D","E","F","G","H","I","J","K","L","M",
+        "N","O","P","Q","R","S","T","U","V","W","X","Y","Z",
+        "あ","か","さ","た","な","は","ま","や","ら","わ","他"
+    };
+    const int tabTop = kHeight - kBrowserTabHeight;
+    const int currentGroup = app.entries.empty() ? -1 :
+        app.entries[static_cast<std::size_t>(app.selected)].group;
+    for (int i = 0; i < kBrowserGroupCount; ++i) {
+        const int col = i % 23;
+        const int x = col * kWidth / 23;
+        const int width = (col + 1) * kWidth / 23 - x;
+        const int y = tabTop + (i / 23) * (kBrowserTabHeight / 2);
+        if (i == currentGroup) fillRect(renderer, x, y, width, 32, gAccent);
+        const Color color = i == currentGroup ? kStyle.background :
+            (app.browserGroupFirst[i] >= 0 ? kStyle.text : kStyle.label);
+        drawTextBox(app, SDL_Rect{x, y, width, 32}, labels[i], color,
+                    FontRole::Label, TextAlign::Center);
     }
 }
 
@@ -1628,7 +1708,7 @@ void shutdownUi(AppState& app) {
     }
 }
 
-void renderFrame(AppState& app) {
+void renderFrame(AppState& app, bool present) {
     if (gCacheRenderer != app.renderer) {
         for (auto& item : gTextCache) SDL_DestroyTexture(item.second.texture);
         gTextCache.clear();
@@ -1638,14 +1718,21 @@ void renderFrame(AppState& app) {
     applyTheme(app.themeIndex);
     if (app.browsing) drawBrowser(app);
     else drawDeck(app);
+    if (!app.browsing) drawControlLegend(app);
     if (static_cast<int32_t>(app.themeOverlayUntilMs - SDL_GetTicks()) > 0) {
         drawThemeOverlay(app);
-    } else if (!app.browsing && app.bpmClearHoldStartMs != 0) {
+    } else if (!app.browsing && app.bpmClearHolding) {
         drawNoticeOverlay(app, "CLEAR BPM?  KEEP HOLDING 1 SEC", "CLEARING...");
     } else if (static_cast<int32_t>(app.setBpmHintUntilMs - SDL_GetTicks()) > 0) {
         drawNoticeOverlay(app, "BPM NOT SET - TAP TO SET", "SET BPM");
     }
-    SDL_RenderPresent(app.renderer);
+    if (app.cueSaveFailed) {
+        fillRect(app.renderer, 8, 710, 1008, 28, kStyle.background);
+        drawTextBox(app, SDL_Rect{8, 710, 1008, 28},
+                    "SAVE FAILED - SD CARD ERROR", kStyle.red,
+                    FontRole::Label, TextAlign::Center);
+    }
+    if (present) SDL_RenderPresent(app.renderer);
 }
 
 } // namespace brickdjp

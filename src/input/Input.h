@@ -7,6 +7,10 @@
 namespace brickdjp {
 
 void refreshDirectory(AppState& app);
+void pollBrowser(AppState& app);
+void openBrowser(AppState& app);
+void saveBrowserState(AppState& app);
+void resetInputState(AppState& app);
 void handleKeyDown(AppState& app, const SDL_KeyboardEvent& event);
 void handleKeyUp(AppState& app, const SDL_KeyboardEvent& event);
 void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool down,

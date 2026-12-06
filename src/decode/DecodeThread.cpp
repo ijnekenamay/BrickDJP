@@ -902,7 +902,7 @@ void DecodeThread::run() {
             continue;
         }
 
-        const uint64_t blockStartFrame = outputCursor;
+        uint64_t blockStartFrame = outputCursor;
         std::size_t filledFrames = 0;
         std::string decodeError;
         uint32_t blockPasses = 0;
@@ -926,6 +926,7 @@ void DecodeThread::run() {
                 }
                 SDL_AudioStreamClear(stream);
                 outputCursor = audio_.loopIn();
+                blockStartFrame = outputCursor;
                 decoderFrameCursor = sourceFrameAt(outputCursor, format.sampleRate);
                 sourceEnded = false;
                 streamFlushed = false;

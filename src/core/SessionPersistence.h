@@ -8,6 +8,7 @@
 namespace brickdjp {
 
 struct SessionState {
+    unsigned int sourceVersion = 2;
     std::filesystem::path trackPath;
     uint64_t position = 0;
     double bpm = 124.0;

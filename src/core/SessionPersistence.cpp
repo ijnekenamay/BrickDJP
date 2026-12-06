@@ -22,7 +22,7 @@ namespace brickdjp {
 namespace {
 
 constexpr const char* kSessionMagic = "BRICKDJP_SESSION";
-constexpr unsigned int kSessionVersion = 1;
+constexpr unsigned int kSessionVersion = 2;
 
 bool validState(const SessionState& state) {
     constexpr double tempoRanges[] = {6.0, 10.0, 16.0, 100.0};
@@ -124,7 +124,7 @@ bool loadSessionState(const std::filesystem::path& path, SessionState& state,
     for (int64_t& cue : loaded.hotCues) file >> cue;
     file >> std::ws;
     if (!file || !file.eof() || magic != kSessionMagic ||
-        version != kSessionVersion || masterTempo < 0 || masterTempo > 1 ||
+        (version != 1 && version != kSessionVersion) || masterTempo < 0 || masterTempo > 1 ||
         wasPlaying < 0 || wasPlaying > 1 || loopEnabled < 0 || loopEnabled > 1) {
         error = "SESSION FILE IS INVALID";
         return false;
@@ -137,6 +137,7 @@ bool loadSessionState(const std::filesystem::path& path, SessionState& state,
         return false;
     }
     loaded.masterTempo = masterTempo != 0;
+    loaded.sourceVersion = version;
     loaded.wasPlaying = wasPlaying != 0;
     loaded.loopEnabled = loopEnabled != 0;
     if (!validState(loaded)) {
@@ -202,7 +203,7 @@ bool saveSessionState(const std::filesystem::path& path, const SessionState& sta
     }
     return true;
 }
-
+
 // Last-used tempo range (0..3). Kept apart from the session so it survives
 // abnormal exits that skip session restore.
 bool loadIndexFile(const std::filesystem::path& path, int count, int& index) {

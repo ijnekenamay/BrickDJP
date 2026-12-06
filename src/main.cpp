@@ -57,25 +57,12 @@ bool applySession(brickdjp::AppState& app,
     app.masterTempo = state.masterTempo;
     app.bend = 0.0f;
     app.cuePosition = std::min(state.cuePosition, frameCount - 1);
-    app.loopIn = std::min(state.loopIn, frameCount - 1);
-    app.loopOut = std::min(state.loopOut, frameCount);
-    for (std::size_t i = 0; i < app.hotCues.size(); ++i) {
-        const int64_t cue = state.hotCues[i];
-        app.hotCues[i] = cue >= 0 && static_cast<uint64_t>(cue) < frameCount
-            ? cue
-            : -1;
-    }
+    // Hot Cues and the loop range are restored per track from the cue cache.
 
     const float stretchRate = static_cast<float>(1.0 + app.tempoPercent / 100.0);
     if (!app.audio.setRate(app.masterTempo ? 1.0f : stretchRate,
                            app.masterTempo, stretchRate)) {
         app.error = "SESSION TEMPO RESTORE FAILED";
-        return false;
-    }
-    brickdjp::updateWarmTargets(app);
-    const bool loopEnabled = state.loopEnabled && app.loopOut > app.loopIn;
-    if (!app.audio.setLoop(app.loopIn, app.loopOut, loopEnabled)) {
-        app.error = "SESSION LOOP RESTORE FAILED";
         return false;
     }
 
@@ -230,7 +217,6 @@ int main(int argc, char** argv) {
         if (app.musicRoot.empty()) app.musicRoot = fs::current_path();
     }
     app.directory = app.musicRoot;
-    brickdjp::refreshDirectory(app);
 
     const fs::path sessionFile = brickdjp::defaultSessionPath();
     const fs::path runningMarker = fs::path(sessionFile).replace_extension(".running");
@@ -260,6 +246,16 @@ int main(int argc, char** argv) {
     if (!sessionFile.empty()) {
         app.detailAnalyzer.setCacheDirectory(sessionFile.parent_path() / "waveform-cache");
         app.bpmCacheDirectory = sessionFile.parent_path() / "bpm-cache";
+        app.cueCacheDirectory = sessionFile.parent_path() / "cue-cache";
+        app.browserHistoryFile = sessionFile.parent_path() / "browser.state";
+        std::string browserError;
+        if (!brickdjp::loadBrowserHistory(app.browserHistoryFile, app.browserHistory,
+                                          browserError) && !browserError.empty()) {
+            app.error = browserError;
+            SDL_Log("%s", browserError.c_str());
+        }
+        if (!app.browserHistory.lastDirectory.empty())
+            app.directory = app.browserHistory.lastDirectory;
     }
     std::string sessionError;
     uint64_t restoreRequestId = 0;
@@ -267,8 +263,7 @@ int main(int argc, char** argv) {
     bool resumeRestoredPlayback = false;
     SDL_JoystickID startController = -1;
     SDL_JoystickID selectController = -1;
-    Uint32 exitComboStarted = 0;
-    bool exitComboTiming = false;
+    brickdjp::ExitHold exitHold;
     if (previousRunAbnormal) {
         app.status = "PREVIOUS RUN ENDED ABNORMALLY - SESSION NOT RESTORED";
     } else if (brickdjp::loadSessionState(sessionFile, savedSession, sessionError)) {
@@ -296,7 +291,10 @@ int main(int argc, char** argv) {
                     static_cast<unsigned long long>(memory.peakRssKiB));
         }
         brickdjp::updateTrackLoader(app);
+        if (app.browsing) brickdjp::pollBrowser(app);
         if (restoreRequestId != 0 && app.pendingLoadRequestId == 0) {
+            if (app.trackPath == savedSession.trackPath)
+                brickdjp::migrateLegacySessionCues(app, savedSession);
             if (app.trackPath == savedSession.trackPath &&
                 applySession(app, savedSession, restorePosition)) {
                 resumeRestoredPlayback = savedSession.wasPlaying;
@@ -336,6 +334,13 @@ int main(int argc, char** argv) {
         if (app.bpmModel.dirty && SDL_GetTicks() - app.bpmDirtyAtMs >= 500U) {
             brickdjp::flushBpm(app);
         }
+        if (app.cuesDirty && SDL_GetTicks() - app.cuesDirtyAtMs >= 500U) {
+            brickdjp::flushCues(app);
+        }
+        brickdjp::retryCueSaves(app, SDL_GetTicks());
+        if (app.browserHistoryDirty &&
+            SDL_GetTicks() - app.browserHistoryDirtyAtMs >= 500U)
+            brickdjp::saveBrowserState(app);
         if (now >= nextSessionSave) {
             if (!app.trackPath.empty()) {
                 const brickdjp::SessionState current = captureSession(app);
@@ -355,6 +360,13 @@ int main(int argc, char** argv) {
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) app.running = false;
+            else if (event.type == SDL_WINDOWEVENT &&
+                     event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                brickdjp::resetInputState(app);
+                startController = -1;
+                selectController = -1;
+                exitHold.update(false, false, SDL_GetTicks());
+            }
             else if (event.type == SDL_KEYDOWN) brickdjp::handleKeyDown(app, event.key);
             else if (event.type == SDL_KEYUP) brickdjp::handleKeyUp(app, event.key);
             else if (event.type == SDL_CONTROLLERBUTTONDOWN) {
@@ -365,16 +377,10 @@ int main(int argc, char** argv) {
                 } else if (button == SDL_CONTROLLER_BUTTON_BACK) {
                     selectController = event.cbutton.which;
                 }
-                if (startController >= 0 && startController == selectController) {
-                    if (!exitComboTiming) {
-                        exitComboStarted = SDL_GetTicks();
-                        exitComboTiming = true;
-                    }
-                } else {
-                    exitComboTiming = false;
-                }
                 brickdjp::handleControllerButton(
                     app, button, true, event.cbutton.timestamp);
+                exitHold.update(startController >= 0 && startController == selectController,
+                                app.functionDown, event.cbutton.timestamp);
             } else if (event.type == SDL_CONTROLLERBUTTONUP) {
                 const auto button =
                     static_cast<SDL_GameControllerButton>(event.cbutton.button);
@@ -385,15 +391,15 @@ int main(int argc, char** argv) {
                            selectController == event.cbutton.which) {
                     selectController = -1;
                 }
-                if (startController < 0 || startController != selectController) {
-                    exitComboTiming = false;
-                }
                 brickdjp::handleControllerButton(
-                    app, button, false);
+                    app, button, false, event.cbutton.timestamp);
+                exitHold.update(startController >= 0 && startController == selectController,
+                                app.functionDown, event.cbutton.timestamp);
             } else if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
                 if (startController == event.cdevice.which) startController = -1;
                 if (selectController == event.cdevice.which) selectController = -1;
-                exitComboTiming = false;
+                exitHold.update(false, false, SDL_GetTicks());
+                brickdjp::resetInputState(app);
             } else if (event.type == SDL_CONTROLLERAXISMOTION) {
                 brickdjp::handleControllerAxis(app, event.caxis);
             } else if (event.type == SDL_CONTROLLERDEVICEADDED &&
@@ -401,7 +407,10 @@ int main(int argc, char** argv) {
                 app.controller = SDL_GameControllerOpen(event.cdevice.which);
             }
         }
-        if (exitComboTiming && SDL_GetTicks() - exitComboStarted >= 1500U) {
+        if (startController >= 0 && startController == selectController &&
+            brickdjp::findInputBinding(brickdjp::SelectModifier,
+                                       brickdjp::InputButton::Start) &&
+            exitHold.update(true, app.functionDown, SDL_GetTicks())) {
             app.running = false;
         }
         brickdjp::updateInputRepeat(app, SDL_GetTicks());
@@ -419,6 +428,9 @@ int main(int argc, char** argv) {
         }
     }
     brickdjp::flushBpm(app);
+    brickdjp::saveBrowserState(app);
+    brickdjp::flushCues(app);
+    brickdjp::retryCueSaves(app, SDL_GetTicks(), true);
     app.decoder.stop();
     app.audio.close();
     if (app.controller) SDL_GameControllerClose(app.controller);

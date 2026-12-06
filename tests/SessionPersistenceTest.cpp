@@ -35,7 +35,7 @@ int main() {
         ("brickdjp-session-test-" + std::to_string(stamp));
     const auto path = directory / "session.state";
     brickdjp::SessionState expected;
-    expected.trackPath = std::filesystem::u8path("C:/music/夜�E曲.wav");
+    expected.trackPath = std::filesystem::u8path("C:/music/夜の曲.wav");
     expected.position = 1234567;
     expected.bpm = 127.25;
     expected.originalBpm = 124.0;

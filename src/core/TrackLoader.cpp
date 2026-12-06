@@ -1,7 +1,9 @@
 #include "core/TrackLoader.h"
 
 #include "core/BpmStore.h"
+#include "core/CueStore.h"
 #include "decode/AudioDecoder.h"
+#include "input/Input.h"
 
 #include <system_error>
 #include <algorithm>
@@ -57,6 +59,86 @@ void flushBpm(AppState& app) {
     app.bpmModel.dirty = false;
 }
 
+void flushCues(AppState& app) {
+    if (!app.cuesDirty || app.trackPath.empty()) return;
+    CueRecord record;
+    record.saved = true;
+    record.hotCues = app.hotCues;
+    record.loopIn = app.loopIn;
+    record.loopOut = app.loopOut;
+    record.loopStage = app.loopStage;
+    auto pending = std::find_if(app.pendingCueSaves.begin(), app.pendingCueSaves.end(),
+        [&app](const PendingCueSave& save) { return save.track == app.trackPath; });
+    if (pending == app.pendingCueSaves.end()) {
+        const auto cache = app.cueCacheDirectory.empty()
+            ? std::filesystem::path()
+            : cueCachePath(app.cueCacheDirectory, app.trackPath);
+        app.pendingCueSaves.push_back({app.trackPath, cache, record});
+    } else {
+        pending->record = record;
+    }
+    app.cuesDirty = false;
+    retryCueSaves(app, SDL_GetTicks());
+}
+
+void retryCueSaves(AppState& app, uint32_t nowMs, bool force) {
+    if (app.pendingCueSaves.empty()) {
+        app.cueSaveFailed = false;
+        app.cueRetryScheduled = false;
+        return;
+    }
+    if (!force && app.cueRetryScheduled &&
+        static_cast<int32_t>(nowMs - app.cueRetryAtMs) < 0) return;
+    for (auto it = app.pendingCueSaves.begin(); it != app.pendingCueSaves.end();) {
+        std::string error;
+        if (it->cacheFile.empty() && !app.cueCacheDirectory.empty())
+            it->cacheFile = cueCachePath(app.cueCacheDirectory, it->track);
+        const bool saved = !it->cacheFile.empty() &&
+            writeCueRecord(it->cacheFile, it->record, error);
+        if (saved) {
+            it = app.pendingCueSaves.erase(it);
+        } else {
+            SDL_Log("SAVE FAILED: cue file=%s reason=%s", it->track.u8string().c_str(),
+                    error.empty() ? "CUE CACHE DIRECTORY UNAVAILABLE" : error.c_str());
+            ++it;
+        }
+    }
+    app.cueSaveFailed = !app.pendingCueSaves.empty();
+    app.cueRetryScheduled = app.cueSaveFailed;
+    app.cueRetryAtMs = nowMs + 5000U;
+}
+
+void migrateLegacySessionCues(AppState& app, const SessionState& state) {
+    if (state.sourceVersion != 1 || state.trackPath != app.trackPath ||
+        app.cueCacheDirectory.empty()) return;
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(
+        cueCachePath(app.cueCacheDirectory, app.trackPath), ec);
+    if (ec) {
+        SDL_Log("CUE CACHE CHECK FAILED: %s", ec.message().c_str());
+    }
+    if (exists || std::any_of(app.pendingCueSaves.begin(), app.pendingCueSaves.end(),
+        [&app](const PendingCueSave& save) { return save.track == app.trackPath; })) return;
+    const uint64_t frames = app.audio.frames();
+    if (!frames || state.loopIn >= frames || state.loopOut > frames) return;
+    for (const int64_t cue : state.hotCues) {
+        if (cue < -1 || (cue >= 0 && static_cast<uint64_t>(cue) >= frames)) return;
+    }
+    app.hotCues = state.hotCues;
+    app.loopIn = state.loopIn;
+    app.loopOut = state.loopOut;
+    app.loopStage = state.loopOut > state.loopIn
+        ? (state.loopEnabled ? LoopStage::Active : LoopStage::Exited)
+        : (state.loopIn > 0 ? LoopStage::InSet : LoopStage::None);
+    updateWarmTargets(app);
+    if (!app.audio.setLoop(app.loopIn, app.loopOut, state.loopEnabled)) {
+        app.error = "SESSION LOOP RESTORE FAILED";
+        SDL_Log("%s", app.error.c_str());
+    }
+    app.cuesDirty = true;
+    flushCues(app);
+}
+
 bool loadTrack(AppState& app, const std::filesystem::path& path) {
     if (!isAudioFile(path)) {
         reportLoadFailure(app, "UNSUPPORTED FORMAT", path);
@@ -68,6 +150,7 @@ bool loadTrack(AppState& app, const std::filesystem::path& path) {
         return false;
     }
 
+    resetInputState(app);
     app.pendingLoadRequestId = requestId;
     app.pendingTrackPath = path;
     app.error.clear();
@@ -143,6 +226,7 @@ void updateTrackLoader(AppState& app) {
     }
 
     flushBpm(app);
+    flushCues(app);
     app.trackPath = app.pendingTrackPath;
     app.trackName = fileTitle(app.trackPath);
     app.directory = app.trackPath.parent_path();
@@ -161,7 +245,40 @@ void updateTrackLoader(AppState& app) {
     app.cuePosition = 0;
     app.loopIn = 0;
     app.loopOut = 0;
+    app.loopStage = LoopStage::None;
     app.hotCues.fill(-1);
+    if (!app.cueCacheDirectory.empty()) {
+        CueRecord stored;
+        const auto pending = std::find_if(app.pendingCueSaves.begin(), app.pendingCueSaves.end(),
+            [&app](const PendingCueSave& save) { return save.track == app.trackPath; });
+        const bool found = pending != app.pendingCueSaves.end()
+            ? (stored = pending->record, true)
+            : readCueRecord(cueCachePath(app.cueCacheDirectory, app.trackPath), stored);
+        if (found) {
+            app.hotCues = stored.hotCues;
+            app.loopIn = stored.loopIn;
+            app.loopOut = stored.loopOut;
+            app.loopStage = stored.loopStage;
+            if (result.frames > 0) {
+                for (int64_t& cue : app.hotCues) {
+                    if (cue >= 0 && static_cast<uint64_t>(cue) >= result.frames) cue = -1;
+                }
+                if (app.loopIn >= result.frames) {
+                    app.loopIn = 0;
+                    app.loopOut = 0;
+                    app.loopStage = LoopStage::None;
+                }
+                app.loopOut = std::min<uint64_t>(app.loopOut, result.frames);
+                if ((app.loopStage == LoopStage::Active ||
+                     app.loopStage == LoopStage::Exited) &&
+                    app.loopOut <= app.loopIn) {
+                    app.loopOut = 0;
+                    app.loopStage = LoopStage::InSet;
+                }
+            }
+        }
+    }
+    app.cuesDirty = false;
     app.waveform.clear();
     app.detailAnalyzer.request(app.trackPath);
     app.error.clear();
@@ -170,6 +287,9 @@ void updateTrackLoader(AppState& app) {
     app.pendingTrackPath.clear();
     app.pendingLoadRequestId = 0;
     updateWarmTargets(app);
+    const bool loopActive = app.loopStage == LoopStage::Active &&
+                            app.loopOut > app.loopIn;
+    app.audio.setLoop(app.loopIn, app.loopOut, loopActive);
     app.decoder.takeWaveform(app.waveform);
 }
 

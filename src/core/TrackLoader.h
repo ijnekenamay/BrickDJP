@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/AppState.h"
+#include "core/SessionPersistence.h"
 
 #include <filesystem>
 
@@ -15,5 +16,9 @@ void updateTrackLoader(AppState& app);
 void updateWarmTargets(AppState& app);
 // Writes the BPM/grid of the current track if it changed (tmp -> rename).
 void flushBpm(AppState& app);
+// Writes Hot Cues and the loop range of the current track if they changed.
+void flushCues(AppState& app);
+void retryCueSaves(AppState& app, uint32_t nowMs, bool force = false);
+void migrateLegacySessionCues(AppState& app, const SessionState& state);
 
 } // namespace brickdjp

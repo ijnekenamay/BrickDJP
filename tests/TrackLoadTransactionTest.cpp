@@ -2,6 +2,7 @@
 // everything at once. Covers faststart / moov-last AAC-LC, HE-AAC and ALAC.
 #include "core/AppState.h"
 #include "core/TrackLoader.h"
+#include "core/CueStore.h"
 
 #include <SDL.h>
 
@@ -163,7 +164,7 @@ void expectPlayable(AppState& app, const fs::path& path, const std::string& labe
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) return 2;
+    if (argc < 3) return 2;
     const fs::path dir = argv[1];
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 0);
     if (SDL_Init(SDL_INIT_AUDIO) != 0) return 2;
@@ -215,6 +216,47 @@ int main(int argc, char** argv) {
         check(app.audio.play(), "play before ALAC rejection");
         pump(app, 100);
         expectRejected(app, alac, "M4A: UNSUPPORTED CODEC", "ALAC after M4A");
+
+        const auto temporary = fs::temp_directory_path() /
+            ("brickdjp-cue-recovery-" + std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(temporary);
+        const auto blocker = temporary / "blocked";
+        { std::ofstream file(blocker); file << "not a directory"; }
+        app.cueCacheDirectory = blocker / "cues";
+        const fs::path firstTrack = app.trackPath;
+        app.hotCues[7] = 1234;
+        app.cuesDirty = true;
+        brickdjp::flushCues(app);
+        check(app.cueSaveFailed && app.pendingCueSaves.size() == 1,
+              "failed cue write remains pending");
+        check(loadAndWait(app, mp3), "switch track with pending cue save");
+        check(app.trackPath != firstTrack && app.cueSaveFailed &&
+              app.pendingCueSaves.size() == 1, "failed save survives track switch");
+        fs::remove(blocker);
+        fs::create_directories(blocker);
+        brickdjp::retryCueSaves(app, app.cueRetryAtMs - 1);
+        check(app.cueSaveFailed, "failure remains visible before retry");
+        brickdjp::retryCueSaves(app, app.cueRetryAtMs);
+        brickdjp::CueRecord recovered;
+        check(!app.cueSaveFailed && app.pendingCueSaves.empty() &&
+              brickdjp::readCueRecord(brickdjp::cueCachePath(app.cueCacheDirectory, firstTrack),
+                                      recovered) && recovered.hotCues[7] == 1234,
+              "retry saves original track after recovery");
+
+        brickdjp::SessionState legacy;
+        std::string sessionError;
+        check(brickdjp::loadSessionState(argv[2], legacy, sessionError) &&
+              legacy.sourceVersion == 1, "load real v1 session fixture");
+        legacy.trackPath = app.trackPath;
+        brickdjp::migrateLegacySessionCues(app, legacy);
+        brickdjp::CueRecord migrated;
+        check(app.hotCues == legacy.hotCues && app.loopIn == 1000 && app.loopOut == 5000 &&
+              app.loopStage == brickdjp::LoopStage::Active &&
+              brickdjp::readCueRecord(brickdjp::cueCachePath(app.cueCacheDirectory, app.trackPath),
+                                      migrated) && migrated.hotCues == legacy.hotCues,
+              "legacy session restores and migrates eight cues and loop");
+        fs::remove_all(temporary);
         app.decoder.stop();
         app.audio.close();
     }

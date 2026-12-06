@@ -91,7 +91,7 @@ bool prepareMockTrack(brickdjp::AppState& app, std::string& error) {
 }
 
 bool saveBmp(brickdjp::AppState& app, const fs::path& path) {
-    brickdjp::renderFrame(app);
+    brickdjp::renderFrame(app, false);
     SDL_Surface* image = SDL_CreateRGBSurfaceWithFormat(
         0, brickdjp::kWidth, brickdjp::kHeight, 32, SDL_PIXELFORMAT_RGBA32);
     if (!image) {
@@ -109,6 +109,7 @@ bool saveBmp(brickdjp::AppState& app, const fs::path& path) {
         std::cerr << "Could not save " << path.string() << ": " << SDL_GetError() << '\n';
     }
     SDL_FreeSurface(image);
+    SDL_RenderPresent(app.renderer);
     return readResult == 0 && saveResult == 0;
 }
 
@@ -117,6 +118,8 @@ enum class CaptureState {
     Playing,
     Loop,
     Browser,
+    BrowserTabs,
+    BrowserLong,
     BpmUnset,
     BpmSet
 };
@@ -173,6 +176,7 @@ bool captureState(SDL_Window* window, SDL_Renderer* renderer,
                 app.tempoPercent = -2.50;
                 app.loopIn = 0;
                 app.loopOut = 8 * 48000;
+                app.loopStage = brickdjp::LoopStage::Active;
                 filename = "ui-loop.bmp";
                 const uint64_t previousGeneration = app.audio.generation();
                 if (!app.audio.setLoop(app.loopIn, app.loopOut, true)) {
@@ -194,29 +198,46 @@ bool captureState(SDL_Window* window, SDL_Renderer* renderer,
                         ready = false;
                     }
                 }
-            } else if (state == CaptureState::Browser) {
+            } else if (state == CaptureState::Browser ||
+                       state == CaptureState::BrowserTabs ||
+                       state == CaptureState::BrowserLong) {
                 app.browsing = true;
                 app.directory = fs::current_path() / "mock-library";
                 app.selected = 1;
-                const std::array<const char*, 6> mockNames{{
-                    "01 - Neon Circuit.mp3",
-                    "02 - 真夜中の信号.flac",
-                    "03 - Warehouse Echo.wav",
-                    "04 - Afterhours Drive.mp3",
-                    "05 - Blue Voltage.flac",
-                    "06 - Last Train Home.wav"
+                const std::array<const char*, 12> mockNames{{
+                    "01 - Neon Circuit.mp3", "02 - Midnight Signal.flac",
+                    "03 - Warehouse Echo.wav", "04 - Afterhours Drive.mp3",
+                    "05 - Blue Voltage.flac", "06 - Last Train Home.wav",
+                    "A Very Long Track Name That Keeps Going Across The Screen Before The Final Mix.mp3",
+                    "Club Lights.wav", "Sunset Drive.flac", "あしたの夜.mp3",
+                    "カナリア.wav", "東京の夜.flac"
                 }};
                 for (const char* name : mockNames) {
-                    app.entries.emplace_back(app.directory / name);
+                    app.entries.push_back(brickdjp::makeBrowserEntry(name, false));
                 }
-                filename = "ui-browser.bmp";
+                std::sort(app.entries.begin(), app.entries.end(), brickdjp::browserEntryLess);
+                app.browserGroupFirst.fill(-1);
+                for (std::size_t i = 0; i < app.entries.size(); ++i) {
+                    int& first = app.browserGroupFirst[app.entries[i].group];
+                    if (first < 0) first = static_cast<int>(i);
+                }
+                if (state == CaptureState::BrowserTabs) app.selected = app.browserGroupFirst[35];
+                if (state == CaptureState::BrowserLong) app.selected = app.browserGroupFirst[9];
+                app.browseOffset = brickdjp::browserScrollOffset(
+                    app.selected, 0, static_cast<int>(app.entries.size()),
+                    brickdjp::browserVisibleRows());
+                app.trackPath = app.directory / mockNames[1];
+                filename = state == CaptureState::Browser ? "ui-browser.bmp" :
+                    state == CaptureState::BrowserTabs ? "ui-browser-tabs.bmp" :
+                                                         "ui-browser-long.bmp";
             }
 
-            if (ready && state != CaptureState::Normal &&
-                state != CaptureState::Browser && !app.audio.play()) {
+            const bool browser = state == CaptureState::Browser ||
+                state == CaptureState::BrowserTabs || state == CaptureState::BrowserLong;
+            if (ready && state != CaptureState::Normal && !browser && !app.audio.play()) {
                 std::cerr << "Could not start mock playback\n";
             } else if (ready) {
-                if (state != CaptureState::Normal && state != CaptureState::Browser) {
+                if (state != CaptureState::Normal && !browser) {
                     SDL_Delay(100);
                 }
                 captured = saveBmp(app, outputDirectory / filename);
@@ -240,8 +261,8 @@ bool captureState(SDL_Window* window, SDL_Renderer* renderer,
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "Usage: brickdjp_ui_capture <output-directory>\n";
+    if (argc != 2 && argc != 3) {
+        std::cerr << "Usage: brickdjp_ui_capture <output-directory> [browser|browser-tabs|browser-long]\n";
         return 2;
     }
 
@@ -276,20 +297,36 @@ int main(int argc, char** argv) {
             result = 1;
         }
     }
-    if (result == 0 && !captureState(window, renderer, outputDirectory,
+    if (result == 0 && argc == 3) {
+        const std::string selection = argv[2];
+        CaptureState state = CaptureState::Browser;
+        if (selection == "browser-tabs") state = CaptureState::BrowserTabs;
+        else if (selection == "browser-long") state = CaptureState::BrowserLong;
+        else if (selection != "browser") {
+            std::cerr << "Unknown capture state: " << selection << '\n';
+            result = 2;
+        }
+        if (result == 0 && !captureState(window, renderer, outputDirectory, state))
+            result = 1;
+    }
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
                                      CaptureState::Normal)) result = 1;
-    if (result == 0 && !captureState(window, renderer, outputDirectory,
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
                                      CaptureState::Playing)) result = 1;
-    if (result == 0 && !captureState(window, renderer, outputDirectory,
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
                                      CaptureState::Loop)) result = 1;
-    if (result == 0 && !captureState(window, renderer, outputDirectory,
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
                                      CaptureState::Browser)) result = 1;
-    if (result == 0 && !captureState(window, renderer, outputDirectory,
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
+                                     CaptureState::BrowserTabs)) result = 1;
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
+                                     CaptureState::BrowserLong)) result = 1;
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
                                      CaptureState::BpmUnset)) result = 1;
-    if (result == 0 && !captureState(window, renderer, outputDirectory,
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
                                      CaptureState::BpmSet)) result = 1;
 
-    if (result == 0) {
+    if (argc == 2 && result == 0) {
         for (std::size_t i = 0; i < brickdjp::kThemeCount && result == 0; ++i) {
             if (!captureState(window, renderer, outputDirectory, CaptureState::Playing,
                               static_cast<int>(i))) result = 1;

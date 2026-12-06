@@ -26,6 +26,7 @@ constexpr uint64_t kChunkFrames = 4096;
 // One-pole split points: low < kLowSplitHz < mid < kHighSplitHz < high.
 constexpr double kLowSplitHz = 250.0;
 constexpr double kHighSplitHz = 2500.0;
+constexpr double kPi = 3.14159265358979323846;
 // Peaks are square-root compressed, then scaled per band so quiet bands show.
 constexpr float kLowGain = 1.0f;
 constexpr float kMidGain = 2.0f;
@@ -112,9 +113,9 @@ bool analyzeDetailWaveform(const fs::path& file, std::vector<DetailPoint>& point
     points.assign(static_cast<std::size_t>(pointCount), DetailPoint{});
 
     const double lowCoefficient =
-        1.0 - std::exp(-2.0 * M_PI * kLowSplitHz / format.sampleRate);
+        1.0 - std::exp(-2.0 * kPi * kLowSplitHz / format.sampleRate);
     const double highCoefficient =
-        1.0 - std::exp(-2.0 * M_PI * kHighSplitHz / format.sampleRate);
+        1.0 - std::exp(-2.0 * kPi * kHighSplitHz / format.sampleRate);
     double lowState = 0.0;
     double highState = 0.0;
     float lowPeak = 0.0f;

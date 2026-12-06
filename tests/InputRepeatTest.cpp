@@ -1,4 +1,6 @@
+#include "input/DeckControl.h"
 #include "input/InputRepeat.h"
+#include "input/input_map.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -31,6 +33,22 @@ std::vector<Tick> run(uint32_t holdMs, uint32_t frameMs, bool allowFast = true) 
 }
 
 int main() {
+    for (std::size_t i = 0; i < std::size(kInputMap); ++i) {
+        for (std::size_t j = i + 1; j < std::size(kInputMap); ++j) {
+            check(kInputMap[i].modifiers != kInputMap[j].modifiers ||
+                  kInputMap[i].button != kInputMap[j].button, "unique input binding");
+        }
+    }
+    {
+        ExitHold exit;
+        check(!exit.update(true, false, 100), "exit begins on press");
+        check(!exit.update(true, false, 1599), "short exit hold does not quit");
+        check(!exit.update(false, false, 1600), "release cancels exit");
+        check(!exit.update(true, false, 2000), "exit starts again");
+        check(!exit.update(true, true, 4000), "Function suppresses exit");
+        check(!exit.update(true, false, 4001), "exit restarts after Function");
+        check(exit.update(true, false, 5501), "long exit hold quits");
+    }
     // Direction: Up raises tempo with the default constant; a step moves 0.1%.
     {
         TempoState t;

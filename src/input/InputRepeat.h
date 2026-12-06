@@ -23,6 +23,24 @@ constexpr uint32_t kRepeatPageStartMs = 2500;  // browser: page jumps from here
 constexpr int kFastStepMultiplier = 5;
 constexpr uint32_t kDetentHoldMs = 300;
 
+class ExitHold {
+public:
+    bool update(bool bothHeld, bool functionHeld, uint32_t nowMs) {
+        if (!bothHeld || functionHeld) {
+            active_ = false;
+            return false;
+        }
+        if (!active_) {
+            active_ = true;
+            started_ = nowMs;
+        }
+        return nowMs - started_ >= 1500U;
+    }
+private:
+    bool active_ = false;
+    uint32_t started_ = 0;
+};
+
 // ---- Tempo steps (percent) ------------------------------------------------------
 constexpr double kTempoStep = 0.1;
 constexpr double kTempoFineStep = 0.02;

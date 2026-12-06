@@ -2,9 +2,13 @@
 
 #include "audio/AudioEngine.h"
 #include "core/BpmGrid.h"
+#include "core/Browser.h"
+#include "core/CueStore.h"
 #include "core/WavePoint.h"
 #include "decode/DetailAnalyzer.h"
 #include "decode/DecodeThread.h"
+#include "input/DeckControl.h"
+#include "input/input_map.h"
 #include "input/InputRepeat.h"
 
 #include <SDL.h>
@@ -19,8 +23,14 @@
 
 namespace brickdjp {
 
+struct PendingCueSave {
+    std::filesystem::path track;
+    std::filesystem::path cacheFile;
+    CueRecord record;
+};
+
 struct AppState {
-    AppState() : decoder(audio) {}
+    AppState() : decoder(audio) { browserGroupFirst.fill(-1); }
 
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
@@ -31,7 +41,21 @@ struct AppState {
     AudioEngine audio;
     DecodeThread decoder;
     std::vector<WavePoint> waveform;
-    std::vector<std::filesystem::directory_entry> entries;
+    std::vector<BrowserEntry> entries;
+    BrowserScanner browserScanner;
+    BrowserHistory browserHistory;
+    BrowserPosition browserRequestedPosition;
+    std::array<int, kBrowserGroupCount> browserGroupFirst{};
+    std::filesystem::path browserHistoryFile;
+    bool browserLoading = false;
+    uint64_t browserScanMicroseconds = 0;
+    uint64_t browserSortMicroseconds = 0;
+    bool browserHistoryDirty = false;
+    uint32_t browserHistoryDirtyAtMs = 0;
+    HoldRepeater browserPageHold;
+    HoldRepeater browserTabHold;
+    bool browserLeftTrigger = false;
+    bool browserRightTrigger = false;
     std::filesystem::path directory;
     std::filesystem::path musicRoot;
     std::filesystem::path trackPath;
@@ -55,16 +79,26 @@ struct AppState {
     uint64_t cuePosition = 0;
     uint64_t loopIn = 0;
     uint64_t loopOut = 0;
+    LoopStage loopStage = LoopStage::None;
     std::array<int64_t, 8> hotCues{{-1, -1, -1, -1, -1, -1, -1, -1}};
     // BPM is unset (shown as "----") while bpmModel.set is false; bpm is then 0.
     BpmModel bpmModel;
     std::filesystem::path bpmCacheDirectory;
+    std::filesystem::path cueCacheDirectory;
+    bool cuesDirty = false;
+    uint32_t cuesDirtyAtMs = 0;
+    std::vector<PendingCueSave> pendingCueSaves;
+    bool cueSaveFailed = false;
+    bool cueRetryScheduled = false;
+    uint32_t cueRetryAtMs = 0;
     uint32_t bpmDirtyAtMs = 0;
     uint32_t setBpmHintUntilMs = 0;
-    uint32_t bpmClearHoldStartMs = 0;  // 0 = not holding
+    uint32_t bpmClearHoldStartMs = 0;
+    bool bpmClearHolding = false;
     int selected = 0;
     int browseOffset = 0;
     int hotCuePage = 0;
+    int beatJumpIndex = 2;
     bool browsing = false;
     bool cuePreview = false;
     bool masterTempo = false;
@@ -76,6 +110,15 @@ struct AppState {
     bool selectDown = false;
     bool selectCycles = false;
     bool startDown = false;
+    int rightStickLoopDirection = 0;
+    int rightStickJumpDirection = 0;
+    bool leftTriggerDown = false;
+    bool rightTriggerDown = false;
+    bool rightTriggerUsed = false;
+    uint32_t rightTriggerDownAtMs = 0;
+    HoldRepeater editHold;
+    InputButton editHoldButton = InputButton::Left;
+    bool editHoldIsBpm = false;
     brickdjp::HoldRepeater dpadHold;
     brickdjp::TempoState tempoState;
     uint32_t tempoDetentUntilMs = 0;
