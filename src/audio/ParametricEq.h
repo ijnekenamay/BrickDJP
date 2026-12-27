@@ -242,8 +242,15 @@ public:
                                              std::max(1e-9f, std::abs(limited)))
                         : 0.0f);
                 blockPeak = std::max(blockPeak, std::abs(limited));
+                // TPDF dither at the final 16-bit quantization; exact
+                // silence stays silent so DAC auto-mute behaviour and
+                // the keep-alive noise floor remain predictable.
+                float dither = 0.0f;
+                if (limited != 0.0f) {
+                    dither = (nextRandom() + nextRandom() - 1.0f) / 32767.0f;
+                }
                 samples[frame * 2 + channel] = static_cast<int16_t>(
-                    std::clamp(std::round(limited * 32767.0f),
+                    std::clamp(std::round((limited + dither) * 32767.0f),
                                -32768.0f, 32767.0f));
             }
         }
@@ -283,6 +290,14 @@ private:
     std::array<BandState, 5> bands_{};
     float currentGain_ = 1.0f;
     float targetGain_ = 1.0f;
+    float nextRandom() noexcept {
+        ditherState_ ^= ditherState_ << 13;
+        ditherState_ ^= ditherState_ >> 17;
+        ditherState_ ^= ditherState_ << 5;
+        return static_cast<float>(ditherState_ >> 8) / 16777216.0f;
+    }
+
+    uint32_t ditherState_ = 0x2545f491U;
     float peak_ = 0.0f;
     float limiterReductionDb_ = 0.0f;
 };

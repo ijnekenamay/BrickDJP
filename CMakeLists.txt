@@ -21,9 +21,9 @@ if(BRICKDJP_ENABLE_ASAN_UBSAN OR BRICKDJP_ENABLE_TSAN)
     endif()
 endif()
 
-set(SOUNDSTRETCH OFF CACHE BOOL "Disable SoundTouch command-line tool" FORCE)
-set(SOUNDTOUCH_DLL OFF CACHE BOOL "Disable SoundTouch C wrapper" FORCE)
-add_subdirectory(third_party/soundtouch EXCLUDE_FROM_ALL)
+# Signalsmith Stretch + Linear: header-only spectral time-stretch (MIT).
+include_directories(SYSTEM third_party/signalsmith-stretch
+    third_party/signalsmith-linear)
 
 # FDK AAC (non-GPL Fraunhofer license) is always a shared library so it can be
 # replaced independently and bundled as libs.aarch64/libfdk-aac.so.2.
@@ -70,13 +70,13 @@ if(TARGET SDL2::SDL2main)
 endif()
 if(TARGET SDL2::SDL2)
     target_link_libraries(brickdjp PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
-        SDL2::SDL2 Threads::Threads SoundTouch)
+        SDL2::SDL2 Threads::Threads)
     set(BRICKDJP_SDL2_TARGET SDL2::SDL2)
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
     target_link_libraries(brickdjp PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
-        PkgConfig::SDL2 Threads::Threads SoundTouch)
+        PkgConfig::SDL2 Threads::Threads)
     set(BRICKDJP_SDL2_TARGET PkgConfig::SDL2)
 endif()
 find_package(SDL2_ttf CONFIG QUIET)
@@ -128,7 +128,7 @@ if(BUILD_TESTING)
     target_include_directories(brickdjp_ui_capture PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_ui_capture PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
         ${BRICKDJP_SDL2_TARGET}
-        ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads SoundTouch)
+        ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads)
     add_dependencies(brickdjp_ui_capture brickdjp)
     target_compile_options(brickdjp_ui_capture PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME brickdjp_loop_icon
@@ -151,7 +151,7 @@ if(BUILD_TESTING)
     target_include_directories(brickdjp_audio_test PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_audio_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
         ${BRICKDJP_SDL2_TARGET}
-        Threads::Threads SoundTouch)
+        Threads::Threads)
     target_compile_options(brickdjp_audio_test PRIVATE -Wall -Wextra -Wpedantic)
     add_executable(brickdjp_memory_probe
         tests/MemoryLoadProbe.cpp
@@ -168,7 +168,7 @@ if(BUILD_TESTING)
     target_include_directories(brickdjp_memory_probe PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_memory_probe PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
         ${BRICKDJP_SDL2_TARGET}
-        Threads::Threads SoundTouch)
+        Threads::Threads)
     add_executable(brickdjp_audio_endurance
         tests/AudioEnduranceTest.cpp
         src/audio/AudioEngine.cpp
@@ -184,7 +184,7 @@ if(BUILD_TESTING)
     target_include_directories(brickdjp_audio_endurance PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_audio_endurance PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
         ${BRICKDJP_SDL2_TARGET}
-        Threads::Threads SoundTouch)
+        Threads::Threads)
     target_compile_options(brickdjp_audio_endurance PRIVATE -Wall -Wextra -Wpedantic)
     add_executable(brickdjp_corrupt_test
         tests/DecoderCorruptionTest.cpp
@@ -267,7 +267,7 @@ if(BUILD_TESTING)
     target_include_directories(brickdjp_load_tx_test PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_load_tx_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
         ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET}
-        Threads::Threads SoundTouch)
+        Threads::Threads)
     target_compile_options(brickdjp_load_tx_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME brickdjp_load_transaction
         COMMAND brickdjp_load_tx_test "${CMAKE_CURRENT_BINARY_DIR}/test-fixtures"
@@ -280,6 +280,14 @@ if(BUILD_TESTING)
     target_include_directories(brickdjp_eq_test PRIVATE src)
     target_compile_options(brickdjp_eq_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME brickdjp_eq COMMAND brickdjp_eq_test)
+    add_executable(brickdjp_timestretch_test tests/TimeStretchTest.cpp)
+    target_include_directories(brickdjp_timestretch_test PRIVATE src)
+    target_compile_options(brickdjp_timestretch_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME brickdjp_timestretch COMMAND brickdjp_timestretch_test)
+    add_executable(brickdjp_resampler_test tests/RateResamplerTest.cpp)
+    target_include_directories(brickdjp_resampler_test PRIVATE src)
+    target_compile_options(brickdjp_resampler_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME brickdjp_resampler COMMAND brickdjp_resampler_test)
     add_executable(brickdjp_aiff_test
         tests/AiffDecoderTest.cpp
         src/decode/AiffDecoder.cpp
@@ -376,20 +384,20 @@ if(BUILD_TESTING)
         ${BRICKDJP_INPUT_TEST_SOURCES})
     target_include_directories(brickdjp_input_controller_test PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_input_controller_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
-        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads SoundTouch)
+        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads)
     add_test(NAME brickdjp_input_controller COMMAND brickdjp_input_controller_test)
     set_tests_properties(brickdjp_input_controller PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
     add_executable(brickdjp_audio_boundary_test tests/AudioBoundaryTest.cpp
         ${BRICKDJP_INPUT_TEST_SOURCES})
     target_include_directories(brickdjp_audio_boundary_test PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_audio_boundary_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
-        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads SoundTouch)
+        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads)
     add_test(NAME brickdjp_audio_boundary COMMAND brickdjp_audio_boundary_test)
     add_executable(brickdjp_browser_test tests/BrowserTest.cpp
         src/ui/Renderer.cpp ${BRICKDJP_INPUT_TEST_SOURCES})
     target_include_directories(brickdjp_browser_test PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_browser_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
-        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads SoundTouch)
+        ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads)
     add_test(NAME brickdjp_browser COMMAND brickdjp_browser_test)
     set_tests_properties(brickdjp_browser PROPERTIES
         ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")

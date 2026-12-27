@@ -65,8 +65,18 @@ Package the ARM binary with the appropriate PortMaster launcher for device use.
   relative paths under `music/playlists/`; playlist files in music folders can
   also be opened directly.
 - A Settings page (Function + Start) holds Playlists, Club Sound Tuner,
-  Theme, Tempo Range, Quantize, Master Tempo, help, about, and a
+  Key Map, Theme, Tempo Range, Quantize, Master Tempo, help, about,
+  DAC Keep Alive, and a
   hold-to-quit action, keeping the deck screen focused on performance.
+- Key Map (Settings > Key Map): remap deck actions to controller buttons,
+  Function/L2 chords, triggers, or right-stick directions. Conflicting
+  assignments swap, so no action is left unbound; one binding or all
+  bindings can be reset to defaults. Browser/Settings/Tuner navigation
+  stays fixed, and the map persists in `keymap.txt`.
+- DAC Keep Alive (Settings, off by default): mixes a constant noise floor
+  (LOW about -89 dBFS RMS, HIGH about -76 dBFS RMS) into the output so USB
+  DACs that auto-mute on digital silence do not cut the first 0.5-1 s of
+  every track. Try LOW first at club PA gain.
 - Club Sound Tuner (Function + A): a resident 5-band parametric EQ
   (FLAT / CLUB MILD / DONSHARI / USER presets, bypass, output gain, soft
   limiter) with pink/white noise, sine sweep, and spot-sine reference
@@ -78,7 +88,9 @@ Package the ARM binary with the appropriate PortMaster launcher for device use.
 - Cue, hot-cue, and loop targets use predecoded warm regions, including tempo-stretched regions.
 - SDL2_ttf renders UTF-8 titles with the bundled Noto Sans JP font in `assets/fonts`.
 - Play/pause, cue preview, cue-point setting, and eight hot-cue slots.
-- Hermite-resampled varispeed and SoundTouch 2.4.1 Master Tempo, with tempo ranges,
+- Band-limited sinc varispeed (64-tap windowed sinc, anti-aliased when
+  pitching up) and Signalsmith Stretch spectral Master Tempo with 2 dB of
+  stretch headroom, TPDF-dithered 16-bit output, and tempo ranges,
   held pitch bend, and live effective-BPM display.
 - Tap-tempo, manual BPM correction, and beat/loop markers.
 - Club-oriented overview/detail waveforms and beat-grid visualization.

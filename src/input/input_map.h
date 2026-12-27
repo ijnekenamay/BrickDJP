@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 namespace brickdjp {
 
@@ -77,6 +78,169 @@ inline const InputBinding* findInputBinding(uint8_t modifiers, InputButton butto
         if (binding.modifiers == modifiers && binding.button == button) return &binding;
     }
     return nullptr;
+}
+
+// Runtime-remappable deck bindings. Browser / Settings / Tuner navigation
+// stays fixed so a bad mapping can never lock the user out of this page;
+// the deck actions themselves (including Browse / Settings / Tuner) move.
+struct KeyBinding {
+    uint8_t modifiers = 0;
+    InputButton button = InputButton::A;
+    InputAction action = InputAction::None;
+};
+
+inline constexpr std::size_t kKeyBindingCount =
+    sizeof(kInputMap) / sizeof(kInputMap[0]);
+using KeyMap = std::array<KeyBinding, kKeyBindingCount>;
+inline constexpr int kInputButtonCount = 19;
+
+inline KeyMap defaultKeyMap() {
+    KeyMap map{};
+    for (std::size_t i = 0; i < kKeyBindingCount; ++i) {
+        map[i] = {kInputMap[i].modifiers, kInputMap[i].button,
+                  kInputMap[i].action};
+    }
+    return map;
+}
+
+inline bool keyActionRemappable(InputAction action) {
+    return action != InputAction::None && action != InputAction::Exit;
+}
+
+inline const KeyBinding* findKeyBinding(const KeyMap& map, uint8_t modifiers,
+                                        InputButton button) {
+    for (const auto& binding : map) {
+        if (binding.modifiers == modifiers && binding.button == button)
+            return &binding;
+    }
+    return nullptr;
+}
+
+inline const KeyBinding* findActionBinding(const KeyMap& map,
+                                           InputAction action) {
+    for (const auto& binding : map) {
+        if (binding.action == action) return &binding;
+    }
+    return nullptr;
+}
+
+inline bool validKeyMap(const KeyMap& map) {
+    for (std::size_t i = 0; i < map.size(); ++i) {
+        const KeyBinding& binding = map[i];
+        if (binding.action != kInputMap[i].action) return false;
+        if (binding.modifiers & ~static_cast<uint8_t>(
+                FunctionModifier | L2Modifier | SelectModifier)) return false;
+        if (static_cast<int>(binding.button) >= kInputButtonCount)
+            return false;
+        for (std::size_t j = i + 1; j < map.size(); ++j) {
+            if (map[j].modifiers == binding.modifiers &&
+                map[j].button == binding.button) return false;
+        }
+    }
+    return true;
+}
+
+// Assign an action to a chord. If another action already owns the chord,
+// the two actions swap chords, so no action is ever left unbound.
+// Returns the swapped action, or None when the chord was free / unchanged.
+inline InputAction assignKeyBinding(KeyMap& map, InputAction action,
+                                    uint8_t modifiers, InputButton button) {
+    KeyBinding* target = nullptr;
+    KeyBinding* conflict = nullptr;
+    for (auto& binding : map) {
+        if (binding.action == action) target = &binding;
+        if (binding.modifiers == modifiers && binding.button == button)
+            conflict = &binding;
+    }
+    if (!target) return InputAction::None;
+    if (conflict == target) return InputAction::None;
+    const uint8_t oldModifiers = target->modifiers;
+    const InputButton oldButton = target->button;
+    target->modifiers = modifiers;
+    target->button = button;
+    if (!conflict) return InputAction::None;
+    conflict->modifiers = oldModifiers;
+    conflict->button = oldButton;
+    return conflict->action;
+}
+
+inline const char* inputButtonName(InputButton button) {
+    switch (button) {
+        case InputButton::A: return "A";
+        case InputButton::B: return "B";
+        case InputButton::X: return "X";
+        case InputButton::Y: return "Y";
+        case InputButton::Up: return "UP";
+        case InputButton::Down: return "DOWN";
+        case InputButton::Left: return "LEFT";
+        case InputButton::Right: return "RIGHT";
+        case InputButton::L1: return "L1";
+        case InputButton::R1: return "R1";
+        case InputButton::L2: return "L2";
+        case InputButton::R2: return "R2";
+        case InputButton::StickUp: return "R-STICK UP";
+        case InputButton::StickDown: return "R-STICK DOWN";
+        case InputButton::StickLeft: return "R-STICK LEFT";
+        case InputButton::StickRight: return "R-STICK RIGHT";
+        case InputButton::R3: return "R3";
+        case InputButton::Select: return "SELECT";
+        case InputButton::Start: return "START";
+    }
+    return "?";
+}
+
+inline std::string keyBindingLabel(const KeyBinding& binding) {
+    std::string label;
+    if (binding.modifiers & FunctionModifier) label += "FN + ";
+    if (binding.modifiers & L2Modifier) label += "L2 + ";
+    if (binding.modifiers & SelectModifier) label += "SELECT + ";
+    label += inputButtonName(binding.button);
+    return label;
+}
+
+inline const char* inputActionName(InputAction action) {
+    switch (action) {
+        case InputAction::Play: return "PLAY / PAUSE";
+        case InputAction::Cue: return "CUE PREVIEW";
+        case InputAction::Tap: return "TAP BPM";
+        case InputAction::Quantize: return "QUANTIZE";
+        case InputAction::TempoUp: return "TEMPO +";
+        case InputAction::TempoDown: return "TEMPO -";
+        case InputAction::JumpLeft: return "BEAT JUMP BACK";
+        case InputAction::JumpRight: return "BEAT JUMP FWD";
+        case InputAction::BendDown: return "PITCH BEND -";
+        case InputAction::BendUp: return "PITCH BEND +";
+        case InputAction::HotA: return "HOT CUE A / E";
+        case InputAction::HotB: return "HOT CUE B / F";
+        case InputAction::HotC: return "HOT CUE C / G";
+        case InputAction::HotD: return "HOT CUE D / H";
+        case InputAction::Loop: return "LOOP";
+        case InputAction::LoopDouble: return "LOOP LENGTH x2";
+        case InputAction::LoopHalf: return "LOOP LENGTH /2";
+        case InputAction::JumpLess: return "JUMP BEATS -";
+        case InputAction::JumpMore: return "JUMP BEATS +";
+        case InputAction::Page: return "HOT CUE PAGE";
+        case InputAction::Range: return "TEMPO RANGE";
+        case InputAction::Browse: return "BROWSER";
+        case InputAction::FineUp: return "FINE TEMPO +";
+        case InputAction::FineDown: return "FINE TEMPO -";
+        case InputAction::GridLeft: return "GRID -1 MS";
+        case InputAction::GridRight: return "GRID +1 MS";
+        case InputAction::BpmDown: return "BPM -0.01";
+        case InputAction::BpmUp: return "BPM +0.01";
+        case InputAction::BpmDouble: return "BPM x2";
+        case InputAction::BpmHalf: return "BPM /2";
+        case InputAction::DeleteA: return "DELETE HOT CUE A / E";
+        case InputAction::DeleteB: return "DELETE HOT CUE B / F";
+        case InputAction::DeleteC: return "DELETE HOT CUE C / G";
+        case InputAction::DeleteD: return "DELETE HOT CUE D / H";
+        case InputAction::ClearBpm: return "CLEAR BPM (HOLD)";
+        case InputAction::Settings: return "SETTINGS";
+        case InputAction::Tuner: return "CLUB SOUND TUNER";
+        case InputAction::Exit: return "QUIT";
+        case InputAction::None: return "-";
+    }
+    return "?";
 }
 
 } // namespace brickdjp

@@ -138,6 +138,7 @@ enum class CaptureState {
     PlaylistTracks,
     Settings,
         Tuner,
+    KeyMap,
     BpmUnset,
     BpmSet
 };
@@ -284,6 +285,12 @@ bool captureState(SDL_Window* window, SDL_Renderer* renderer,
                 app.settingsSelected = 1;
                 app.masterTempo = true;
                 filename = "ui-settings.bmp";
+            } else if (state == CaptureState::KeyMap) {
+                app.settingsOpen = true;
+                app.settingsPage = brickdjp::SettingsPage::KeyMap;
+                app.keyMapSelected = 0;
+                app.keyMapMessage = "A REMAP   Y RESET ONE";
+                filename = "ui-keymap.bmp";
             } else if (state == CaptureState::Tuner) {
                 app.tunerOpen = true;
                 app.eqSettings.preset = brickdjp::EqPreset::Donshari;
@@ -296,6 +303,7 @@ bool captureState(SDL_Window* window, SDL_Renderer* renderer,
                 state == CaptureState::Playlists ||
                 state == CaptureState::PlaylistTracks ||
                 state == CaptureState::Settings ||
+                state == CaptureState::KeyMap ||
                 state == CaptureState::Tuner;
             if (ready && state != CaptureState::Normal && !browser && !app.audio.play()) {
                 std::cerr << "Could not start mock playback\n";
@@ -370,6 +378,7 @@ int main(int argc, char** argv) {
         else if (selection == "playlist-tracks") state = CaptureState::PlaylistTracks;
         else if (selection == "settings") state = CaptureState::Settings;
         else if (selection == "tuner") state = CaptureState::Tuner;
+        else if (selection == "keymap") state = CaptureState::KeyMap;
         else if (checkLoopIcon) state = CaptureState::Normal;
         else if (selection != "browser") {
             std::cerr << "Unknown capture state: " << selection << '\n';

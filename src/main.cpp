@@ -243,6 +243,16 @@ int main(int argc, char** argv) {
         brickdjp::loadEqSettings(eqFile, app.eqSettings);
         app.audio.setEqSettings(app.eqSettings);
     }
+    const fs::path keyMapFile = fs::path(sessionFile).replace_filename("keymap.txt");
+    if (!sessionFile.empty()) {
+        brickdjp::loadKeyMap(keyMapFile, app.keyMap);
+    }
+    const fs::path dacKeepAliveFile =
+        fs::path(sessionFile).replace_filename("dac-keep-alive.txt");
+    if (!sessionFile.empty()) {
+        brickdjp::loadDacKeepAlive(dacKeepAliveFile, app.dacKeepAlive);
+        app.audio.setDacKeepAlive(app.dacKeepAlive);
+    }
     const fs::path themeFile = fs::path(sessionFile).replace_filename("theme.txt");
     int savedTheme = 0;
     if (!sessionFile.empty() && brickdjp::loadThemeIndex(themeFile, savedTheme)) {
@@ -345,6 +355,28 @@ int main(int argc, char** argv) {
                 app.error = eqError;
                 SDL_Log("%s", eqError.c_str());
                 app.eqDirtyAtMs = SDL_GetTicks();
+            }
+        }
+        if (app.keyMapDirty && SDL_GetTicks() - app.keyMapDirtyAtMs >= 300U &&
+            !sessionFile.empty()) {
+            std::string keyMapError;
+            if (brickdjp::saveKeyMap(keyMapFile, app.keyMap, keyMapError)) {
+                app.keyMapDirty = false;
+            } else {
+                app.error = keyMapError;
+                SDL_Log("%s", keyMapError.c_str());
+                app.keyMapDirtyAtMs = SDL_GetTicks();
+            }
+        }
+        if (app.dacKeepAliveDirty && !sessionFile.empty()) {
+            std::string keepAliveError;
+            if (brickdjp::saveDacKeepAlive(dacKeepAliveFile, app.dacKeepAlive,
+                                           keepAliveError)) {
+                app.dacKeepAliveDirty = false;
+            } else {
+                app.error = keepAliveError;
+                SDL_Log("%s", keepAliveError.c_str());
+                app.dacKeepAliveDirty = false;
             }
         }
         if (app.bpmModel.dirty && SDL_GetTicks() - app.bpmDirtyAtMs >= 500U) {
@@ -450,6 +482,11 @@ int main(int argc, char** argv) {
         if (!brickdjp::saveThemeIndex(themeFile, app.themeIndex, saveError))
             SDL_Log("%s", saveError.c_str());
         if (!brickdjp::saveEqSettings(eqFile, app.eqSettings, saveError))
+            SDL_Log("%s", saveError.c_str());
+        if (!brickdjp::saveKeyMap(keyMapFile, app.keyMap, saveError))
+            SDL_Log("%s", saveError.c_str());
+        if (!brickdjp::saveDacKeepAlive(dacKeepAliveFile, app.dacKeepAlive,
+                                        saveError))
             SDL_Log("%s", saveError.c_str());
     }
     brickdjp::flushBpm(app);

@@ -1452,7 +1452,16 @@ void drawControlLegend(AppState& app) {
         fillRect(renderer, legend.x, legend.y, legend.w, legend.h, kStyle.background);
         std::string text;
         if (app.functionDown && !app.leftTriggerDown) {
-            text = "FN: A TUNER  UP/DOWN TEMPO  LEFT/RIGHT GRID  L1/R1 BPM  X/Y x2 /2  B CLEAR  START SETTINGS";
+            const KeyBinding* tuner =
+                findActionBinding(app.keyMap, InputAction::Tuner);
+            const KeyBinding* settings =
+                findActionBinding(app.keyMap, InputAction::Settings);
+            const KeyBinding* browse =
+                findActionBinding(app.keyMap, InputAction::Browse);
+            text = "TUNER " + (tuner ? keyBindingLabel(*tuner) : "?") +
+                   "   SETTINGS " +
+                   (settings ? keyBindingLabel(*settings) : "?") +
+                   "   BROWSER " + (browse ? keyBindingLabel(*browse) : "?");
         } else {
             const char first = app.hotCuePage == 0 ? 'A' : 'E';
             text = app.functionDown ? "FN+L2 DELETE: " : "L2 HOT CUE: ";
@@ -1898,12 +1907,57 @@ void drawTuner(AppState& app) {
 void drawSettings(AppState& app) {
     setColor(app.renderer, kStyle.background);
     SDL_RenderClear(app.renderer);
-    drawTextBox(app, SDL_Rect{16, 0, 780, 64}, "SETTINGS",
+    drawTextBox(app, SDL_Rect{16, 0, 780, 64},
+                app.settingsPage == SettingsPage::KeyMap ? "KEY MAP"
+                                                         : "SETTINGS",
                 kStyle.text, FontRole::Track, TextAlign::Left);
     drawTextBox(app, SDL_Rect{810, 0, 190, 64}, "B BACK",
                 kStyle.label, FontRole::Label, TextAlign::Right);
     line(app.renderer, 0, 63, kWidth - 1, 63, kStyle.hairline);
 
+    if (app.settingsPage == SettingsPage::KeyMap) {
+        std::vector<const KeyBinding*> rows;
+        for (const auto& binding : app.keyMap)
+            if (keyActionRemappable(binding.action)) rows.push_back(&binding);
+        const int rowCount = static_cast<int>(rows.size()) + 1;
+        const int offset = std::clamp(app.keyMapOffset, 0,
+                                      std::max(0, rowCount - 10));
+        for (int visible = 0; visible < 10; ++visible) {
+            const int row = offset + visible;
+            if (row >= rowCount) break;
+            const int y = 72 + visible * 58;
+            const bool selected = row == app.keyMapSelected;
+            const bool resetRow = row == rowCount - 1;
+            if (selected) {
+                drawButtonBase(app.renderer, 12, y, 988, 52, gAccent, true,
+                               false);
+                drawLed(app.renderer, 32, y + 26, gAccent, true);
+            }
+            const std::string name = resetRow
+                ? "RESET DEFAULTS"
+                : inputActionName(rows[static_cast<std::size_t>(row)]->action);
+            std::string value = resetRow
+                ? "A"
+                : keyBindingLabel(*rows[static_cast<std::size_t>(row)]);
+            if (selected && app.keyMapListening) value = "PRESS BUTTON...";
+            drawTextBox(app, SDL_Rect{64, y, 560, 52}, name,
+                        resetRow ? kStyle.red
+                                 : (selected ? kStyle.text : kStyle.label),
+                        FontRole::Button, TextAlign::Left, true);
+            drawTextBox(app, SDL_Rect{640, y, 330, 52}, value,
+                        selected ? gAccent : kStyle.label,
+                        FontRole::Button, TextAlign::Right, true);
+            line(app.renderer, 12, y + 55, 1000, y + 55, kStyle.hairline);
+        }
+        if (!app.keyMapMessage.empty()) {
+            drawTextBox(app, SDL_Rect{16, 656, 992, 34}, app.keyMapMessage,
+                        gAccent, FontRole::Label, TextAlign::Center, true);
+        }
+        drawListFooter(app, app.keyMapListening
+            ? "PRESS BUTTON / R-STICK / L2 / R2   FN+START CANCEL"
+            : "A REMAP   Y RESET ONE   L1/R1 PAGE   B BACK");
+        return;
+    }
     if (app.settingsPage == SettingsPage::Help) {
         const std::array<const char*, 9> lines{{
             "START: BROWSER",
@@ -1913,7 +1967,7 @@ void drawSettings(AppState& app) {
             "PLAYLIST X: CREATE / REMOVE",
             "PLAYLIST Y: MOVE TRACK",
             "L2 + A/B/X/Y: HOT CUE A-H",
-            "R2: LOOP IN / OUT / EXIT / RELOOP",
+            "SETTINGS > KEY MAP: REMAP DECK CONTROLS",
             "START + SELECT HOLD: QUIT",
         }};
         for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
@@ -1942,41 +1996,43 @@ void drawSettings(AppState& app) {
         return;
     }
 
-    const std::array<std::string, 9> names{{
-        "Playlists", "Club Sound Tuner", "Theme", "Tempo Range", "Quantize",
-        "Master Tempo", "Controls / Help", "About", "Quit",
+    const std::array<std::string, 11> names{{
+        "Playlists", "Club Sound Tuner", "Key Map", "Theme", "Tempo Range",
+        "Quantize", "Master Tempo", "Controls / Help", "About",
+        "DAC Keep Alive", "Quit",
     }};
-    const std::array<std::string, 9> values{{
+    const std::array<std::string, 11> values{{
         "OPEN",
         eqPresetName(app.eqSettings.preset),
+        "OPEN",
         kThemes[wrapThemeIndex(app.themeIndex)].name,
         kTempoRangeLabels[static_cast<std::size_t>(std::clamp(
             app.tempoRangeIndex, 0,
             static_cast<int>(kTempoRangeLabels.size()) - 1))],
         app.quantize ? "ON" : "OFF",
         app.masterTempo ? "ON" : "OFF",
-        "OPEN", "OPEN", "HOLD A",
+        "OPEN", "OPEN", app.dacKeepAlive == 0 ? "OFF" : app.dacKeepAlive == 1 ? "LOW" : "HIGH", "HOLD A",
     }};
     for (int i = 0; i < static_cast<int>(names.size()); ++i) {
-        const int y = 72 + i * 68;
+        const int y = 66 + i * 57;
         const bool selected = i == app.settingsSelected;
         if (selected) {
-            drawButtonBase(app.renderer, 12, y, 988, 60, gAccent, true, false);
-            drawLed(app.renderer, 32, y + 30, gAccent, true);
+            drawButtonBase(app.renderer, 12, y, 988, 52, gAccent, true, false);
+            drawLed(app.renderer, 32, y + 26, gAccent, true);
         }
-        const Color nameColor = i == 8 ? kStyle.red :
+        const Color nameColor = i == 10 ? kStyle.red :
             (selected ? kStyle.text : kStyle.label);
-        drawTextBox(app, SDL_Rect{64, y, 560, 60}, names[i], nameColor,
+        drawTextBox(app, SDL_Rect{64, y, 560, 52}, names[i], nameColor,
                     FontRole::Track, TextAlign::Left, true);
-        drawTextBox(app, SDL_Rect{640, y, 330, 60}, values[i],
+        drawTextBox(app, SDL_Rect{640, y, 330, 52}, values[i],
                     selected ? gAccent : kStyle.label,
                     FontRole::Button, TextAlign::Right, true);
-        line(app.renderer, 12, y + 64, 1000, y + 64, kStyle.hairline);
-        if (i == 8 && app.quitHolding) {
+        line(app.renderer, 12, y + 54, 1000, y + 54, kStyle.hairline);
+        if (i == 10 && app.quitHolding) {
             const uint32_t elapsed = SDL_GetTicks() - app.quitHoldStartMs;
             const int width = static_cast<int>(
                 988 * std::min<uint32_t>(elapsed, 1000U) / 1000U);
-            fillRect(app.renderer, 12, y + 54, width, 6, kStyle.red);
+            fillRect(app.renderer, 12, y + 46, width, 6, kStyle.red);
         }
     }
     drawListFooter(app, "UP/DOWN SELECT   LEFT/RIGHT CHANGE   A OPEN   B BACK");

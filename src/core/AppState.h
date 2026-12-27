@@ -33,6 +33,7 @@ enum class BrowserMode {
 
 enum class SettingsPage {
     Main,
+    KeyMap,
     Help,
     About,
 };
@@ -44,7 +45,10 @@ struct PendingCueSave {
 };
 
 struct AppState {
-    AppState() : decoder(audio) { browserGroupFirst.fill(-1); }
+    AppState() : decoder(audio) {
+        browserGroupFirst.fill(-1);
+        activeDeckActions.fill(InputAction::None);
+    }
 
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
@@ -145,6 +149,18 @@ struct AppState {
     bool settingsReturnBrowsing = false;
     SettingsPage settingsPage = SettingsPage::Main;
     int settingsSelected = 0;
+    KeyMap keyMap = defaultKeyMap();
+    bool keyMapDirty = false;
+    uint32_t keyMapDirtyAtMs = 0;
+    int keyMapSelected = 0;
+    int keyMapOffset = 0;
+    bool keyMapListening = false;
+    uint32_t keyMapListeningSinceMs = 0;
+    bool keyMapL2Down = false;
+    bool keyMapL2Used = false;
+    std::string keyMapMessage;
+    int dacKeepAlive = 0;  // 0 off, 1 low, 2 high
+    bool dacKeepAliveDirty = false;
     bool quitHolding = false;
     uint32_t quitHoldStartMs = 0;
     int hotCuePage = 0;
@@ -163,7 +179,10 @@ struct AppState {
     int rightStickLoopDirection = 0;
     int rightStickJumpDirection = 0;
     bool leftTriggerDown = false;
+    bool leftTriggerUsed = false;
     bool rightTriggerDown = false;
+    uint8_t rightTriggerModifiers = 0;
+    std::array<InputAction, kInputButtonCount> activeDeckActions{};
     bool rightTriggerUsed = false;
     uint32_t rightTriggerDownAtMs = 0;
     HoldRepeater editHold;
@@ -173,6 +192,7 @@ struct AppState {
     brickdjp::TempoState tempoState;
     uint32_t tempoDetentUntilMs = 0;
     bool dpadHoldIsTempo = false;
+    bool dpadHoldFine = false;
     bool running = true;
 };
 

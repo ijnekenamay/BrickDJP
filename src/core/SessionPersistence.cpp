@@ -261,6 +261,16 @@ bool saveThemeIndex(const std::filesystem::path& path, int index, std::string& e
                          "THEME INVALID", "THEME WRITE FAILED", error);
 }
 
+bool loadDacKeepAlive(const std::filesystem::path& path, int& level) {
+    return loadIndexFile(path, 3, level);
+}
+
+bool saveDacKeepAlive(const std::filesystem::path& path, int level,
+                      std::string& error) {
+    return saveIndexFile(path, level, 3, "DAC KEEP ALIVE INVALID",
+                         "DAC KEEP ALIVE WRITE FAILED", error);
+}
+
 bool loadEqSettings(const std::filesystem::path& path, EqSettings& settings) {
     std::ifstream file(path, std::ios::binary);
     file.imbue(std::locale::classic());
@@ -319,6 +329,83 @@ bool saveEqSettings(const std::filesystem::path& path,
         file.flush();
         if (!file) {
             error = "EQ WRITE FAILED";
+            file.close();
+            std::error_code cleanupError;
+            std::filesystem::remove(temporary, cleanupError);
+            return false;
+        }
+    }
+    if (!replaceFile(temporary, path, error)) {
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+        return false;
+    }
+    return true;
+}
+
+bool loadKeyMap(const std::filesystem::path& path, KeyMap& map) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return false;
+    std::string magic;
+    unsigned int version = 0;
+    file >> magic >> version;
+    KeyMap loaded = defaultKeyMap();
+    for (KeyBinding& binding : loaded) {
+        int action = -1;
+        int modifiers = -1;
+        int button = -1;
+        file >> action >> modifiers >> button;
+        if (!file || action != static_cast<int>(binding.action) ||
+            modifiers < 0 || modifiers > 7 ||
+            button < 0 || button >= kInputButtonCount) {
+            return false;
+        }
+        binding.modifiers = static_cast<uint8_t>(modifiers);
+        binding.button = static_cast<InputButton>(button);
+    }
+    file >> std::ws;
+    if (!file || !file.eof() || magic != "BRICKDJP_KEYMAP" || version != 1 ||
+        !validKeyMap(loaded)) {
+        return false;
+    }
+    map = loaded;
+    return true;
+}
+
+bool saveKeyMap(const std::filesystem::path& path, const KeyMap& map,
+                std::string& error) {
+    error.clear();
+    if (!validKeyMap(map)) {
+        error = "KEY MAP INVALID";
+        return false;
+    }
+    const std::filesystem::path parent = path.parent_path();
+    if (!parent.empty()) {
+        std::error_code directoryError;
+        std::filesystem::create_directories(parent, directoryError);
+        if (directoryError) {
+            error = "KEY MAP DIRECTORY CREATE FAILED: " +
+                    directoryError.message();
+            return false;
+        }
+    }
+    std::filesystem::path temporary = path;
+    temporary += ".tmp";
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        if (!file) {
+            error = "KEY MAP TEMP FILE OPEN FAILED";
+            return false;
+        }
+        file << "BRICKDJP_KEYMAP 1\n";
+        for (const KeyBinding& binding : map) {
+            file << static_cast<int>(binding.action) << ' '
+                 << static_cast<int>(binding.modifiers) << ' '
+                 << static_cast<int>(binding.button) << '\n';
+        }
+        file.flush();
+        if (!file) {
+            error = "KEY MAP WRITE FAILED";
             file.close();
             std::error_code cleanupError;
             std::filesystem::remove(temporary, cleanupError);

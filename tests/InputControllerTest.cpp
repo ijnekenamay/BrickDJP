@@ -219,8 +219,10 @@ int main() {
         button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false, 7005);
         button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true, 7006);
         button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false, 7007);
-        button(app, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true, 7008);
-        button(app, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, false, 7009);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true, 7008);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false, 7009);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true, 7010);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, false, 7011);
         check(app.themeIndex != theme, "Settings changes theme");
 
         app.settingsSelected = 1;
@@ -248,7 +250,41 @@ int main() {
         check(!app.tunerOpen && app.settingsOpen && !app.testSignalUiActive,
               "B closes tuner, stops test, returns to Settings");
 
-        app.settingsSelected = 8;
+        app.settingsSelected = 2;
+        button(app, printedA, true, 7200);
+        button(app, printedA, false, 7201);
+        check(app.settingsPage == SettingsPage::KeyMap,
+              "Settings opens Key Map");
+        app.keyMapSelected = 0;  // PLAY / PAUSE
+        button(app, printedA, true, 7202);
+        button(app, printedA, false, 7203);
+        check(app.keyMapListening, "A starts key capture");
+        button(app, printedX, true, 7204);
+        button(app, printedX, false, 7205);
+        const KeyBinding* play = findActionBinding(app.keyMap, InputAction::Play);
+        const KeyBinding* tap = findActionBinding(app.keyMap, InputAction::Tap);
+        check(play && play->button == InputButton::X &&
+              tap && tap->button == InputButton::A && app.keyMapDirty,
+              "capture swaps conflicting bindings");
+        button(app, printedY, true, 7206);
+        button(app, printedY, false, 7207);
+        play = findActionBinding(app.keyMap, InputAction::Play);
+        tap = findActionBinding(app.keyMap, InputAction::Tap);
+        check(play && play->button == InputButton::A &&
+              tap && tap->button == InputButton::X,
+              "Y resets one binding to default");
+        button(app, printedB, true, 7208);
+        button(app, printedB, false, 7209);
+        check(app.settingsPage == SettingsPage::Main,
+              "B returns from Key Map to Settings");
+
+        app.settingsSelected = 9;
+        button(app, printedA, true, 7300);
+        button(app, printedA, false, 7301);
+        check(app.dacKeepAlive == 1 && app.audio.dacKeepAlive() == 1 &&
+              app.dacKeepAliveDirty, "Settings cycles DAC Keep Alive");
+
+        app.settingsSelected = 10;
         button(app, printedA, true, 8000);
         updateInputRepeat(app, 8999);
         check(app.running, "Quit does not fire before one second");

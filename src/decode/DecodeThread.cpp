@@ -3,7 +3,7 @@
 #include "core/MemoryBudget.h"
 
 #include <SDL.h>
-#include <SoundTouch.h>
+#include "audio/TimeStretch.h"
 
 #include <algorithm>
 #include <chrono>
@@ -20,7 +20,7 @@ constexpr uint64_t kInputBlockFrames = 4096;
 constexpr std::size_t kWaveformPoints = 920;
 // Upper bound on loop passes per block/window, so corrupt input cannot spin forever.
 constexpr uint32_t kMaxLoopPasses = 1u << 20;
-// Per-load working set: decoder state, SDL stream, SoundTouch and one warm window.
+// Per-load working set: decoder state, SDL stream, time-stretch and one warm window.
 constexpr uint64_t kLoadReserveBytes = 24ull * 1024 * 1024;
 constexpr std::size_t kStretchedBlockFrames = kAudioBlockFrames;
 
@@ -34,12 +34,29 @@ uint64_t sourceFrameAt(uint64_t outputFrame, uint32_t sourceRate) {
            (outputFrame % kOutputRate) * sourceRate / kOutputRate;
 }
 
-uint64_t stretchLatencyFrames(const soundtouch::SoundTouch& stretcher) {
-    const int initialLatency = stretcher.getSetting(SETTING_INITIAL_LATENCY);
-    const int outputSequence = stretcher.getSetting(SETTING_NOMINAL_OUTPUT_SEQUENCE);
-    // SoundTouch's documented average latency is its startup buffer minus half an output batch.
-    return static_cast<uint64_t>(
-        std::max(0, initialLatency - outputSequence / 2));
+uint64_t stretchLatencyFrames(const TimeStretcher& stretcher) {
+    // Context decoded before the seek target so the spectral stretcher
+    // is fully warmed up when the target itself is reached.
+    return static_cast<uint64_t>(stretcher.contextFrames());
+}
+
+// Master Tempo headroom: spectral stretching can overshoot by ~2 dB.
+// Feed at -2 dB and make up +2 dB with a soft knee instead of hard
+// clipping, so club-mastered peaks survive into the output limiter.
+constexpr float kStretchInputGain = 0.79432823f;   // -2 dB
+constexpr float kStretchOutputGain = 1.2589254f;   // +2 dB
+
+int16_t stretchOutputSample(float sample) {
+    float value = sample * kStretchOutputGain;
+    constexpr float knee = 0.85f;
+    const float magnitude = std::abs(value);
+    if (magnitude > knee) {
+        const float excess = (magnitude - knee) / (1.0f - knee);
+        value = std::copysign(
+            knee + (1.0f - knee) * std::tanh(excess), value);
+    }
+    return static_cast<int16_t>(
+        std::clamp(std::round(value * 32767.0f), -32768.0f, 32767.0f));
 }
 
 enum class StretchBlockResult {
@@ -51,10 +68,10 @@ enum class StretchBlockResult {
 
 StretchBlockResult fillStretchedBlock(
     AudioDecoder& decoder, SDL_AudioStream* stream,
-    soundtouch::SoundTouch& stretcher, const AudioFormat& format,
+    TimeStretcher& stretcher, const AudioFormat& format,
     uint64_t loopIn, uint64_t boundary, bool looping, double tempoRate,
     uint64_t& trimUntil,
-    int16_t* input, int16_t* converted, soundtouch::SAMPLETYPE* stretched,
+    int16_t* input, int16_t* converted, float* stretched,
     int16_t* output, double& sourceCursor, uint64_t& decoderCursor,
     uint64_t& converterCursor, bool& sourceEnded, bool& converterFlushed,
     bool& stretcherFlushed, std::size_t& outputFrames, std::string& error) {
@@ -109,11 +126,9 @@ StretchBlockResult fillStretchedBlock(
                 for (uint32_t frame = 0; frame < received; ++frame) {
                     if (frame < discardFrames) continue;
                     for (std::size_t channel = 0; channel < 2; ++channel) {
-                        const float sample = std::clamp(
-                            static_cast<float>(stretched[frame * 2 + channel]),
-                            -1.0f, 1.0f);
                         output[(frame - discardFrames) * 2 + channel] =
-                            static_cast<int16_t>(sample * 32767.0f);
+                            stretchOutputSample(
+                                stretched[frame * 2 + channel]);
                     }
                 }
                 outputFrames = keptFrames;
@@ -145,8 +160,8 @@ StretchBlockResult fillStretchedBlock(
                                            (2 * sizeof(int16_t));
             if (framesRead > 0) {
                 for (std::size_t i = 0; i < framesRead * 2; ++i) {
-                    stretched[i] = static_cast<soundtouch::SAMPLETYPE>(
-                        static_cast<float>(converted[i]) / 32768.0f);
+                    stretched[i] = static_cast<float>(converted[i]) /
+                                   32768.0f * kStretchInputGain;
                 }
                 stretcher.putSamples(stretched, static_cast<uint32_t>(framesRead));
                 converterCursor += framesRead;
@@ -250,13 +265,11 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
     }
 
     if (masterTempo) {
-        soundtouch::SoundTouch stretcher;
-        stretcher.setSampleRate(kOutputRate);
-        stretcher.setChannels(2);
+        TimeStretcher stretcher;
         stretcher.setTempo(tempoRate);
         std::array<int16_t, kInputBlockFrames * 8> input{};
         std::array<int16_t, kInputBlockFrames * 2> converted{};
-        std::array<soundtouch::SAMPLETYPE, kInputBlockFrames * 2> stretched{};
+        std::array<float, kInputBlockFrames * 2> stretched{};
         std::array<int16_t, kStretchedBlockFrames * 2> output{};
         const uint64_t latencyFrames = stretchLatencyFrames(stretcher);
         const uint64_t decodeStart = startFrame > latencyFrames
@@ -533,10 +546,10 @@ void DecodeThread::addWaveformFrames(const int16_t* samples, std::size_t frames,
 void DecodeThread::run() {
     std::unique_ptr<AudioDecoder> decoder;
     SDL_AudioStream* stream = nullptr;
-    soundtouch::SoundTouch stretcher;
+    TimeStretcher stretcher;
     std::array<int16_t, kInputBlockFrames * 8> input{};
     std::array<int16_t, kInputBlockFrames * 2> converted{};
-    std::array<soundtouch::SAMPLETYPE, kInputBlockFrames * 2> stretched{};
+    std::array<float, kInputBlockFrames * 2> stretched{};
     std::array<int16_t, kAudioBlockFrames * 2> output{};
     AudioFormat format{};
     uint64_t activeGeneration = 0;
@@ -703,8 +716,6 @@ void DecodeThread::run() {
             activeMasterTempo = audio_.masterTempoEnabled();
             activeStretchRate = audio_.tempoRate();
             stretcher.clear();
-            stretcher.setSampleRate(kOutputRate);
-            stretcher.setChannels(2);
             stretcher.setTempo(activeStretchRate);
             outputCursor = 0;
             decoderFrameCursor = 0;

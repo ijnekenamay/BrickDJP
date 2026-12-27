@@ -71,6 +71,9 @@ public:
                                 uint64_t& nextSequence) const noexcept;
     bool adaptBufferAfterUnderrun(std::string& error);
     void setEqSettings(const EqSettings& settings) noexcept;
+    // 0 = off, 1 = low (about -89 dBFS RMS), 2 = high (about -76 dBFS RMS)
+    void setDacKeepAlive(int level) noexcept;
+    int dacKeepAlive() const noexcept;
     void setTestSignalSettings(const TestSignalSettings& settings) noexcept;
     bool testSignalActive() const noexcept;
     float testSignalRemainingSeconds() const noexcept;
@@ -109,12 +112,17 @@ private:
     std::atomic<float> testFrequencySnapshot_{1000.0f};
     std::atomic<float> outputPeakSnapshot_{0.0f};
     std::atomic<float> limiterReductionSnapshot_{0.0f};
+    std::atomic<int> dacKeepAlive_{0};
+    uint32_t keepAliveNoiseState_ = 0x9e3779b9U;
     std::size_t blockOffset_ = 0;
     std::size_t pendingAdvance_ = 0;
     std::size_t activeWarmSlot_ = kWarmCacheSlotCount;
     double warmOffset_ = 0.0;
     WarmWindow activeWarmWindow_{};
     double phase_ = 0.0;
+    // Last consumed ring frames, for sinc taps before the current block.
+    std::array<int16_t, 64 * 2> rateHistory_{};
+    std::size_t rateHistoryCount_ = 0;
     uint64_t fadeInFrames_ = 0;
     std::array<int16_t, 2> lastOutput_{};
     std::array<int16_t, 2> transitionFrom_{};

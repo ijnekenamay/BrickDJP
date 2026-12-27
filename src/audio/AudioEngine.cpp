@@ -1,6 +1,7 @@
 #include "audio/AudioEngine.h"
 
 #include "audio/AudioFade.h"
+#include "audio/RateResampler.h"
 
 #include <algorithm>
 #include <cmath>
@@ -323,6 +324,14 @@ void AudioEngine::setEqSettings(const EqSettings& settings) noexcept {
     eqSequence_.fetch_add(1, std::memory_order_release);  // even: ready
 }
 
+void AudioEngine::setDacKeepAlive(int level) noexcept {
+    dacKeepAlive_.store(std::clamp(level, 0, 2), std::memory_order_relaxed);
+}
+
+int AudioEngine::dacKeepAlive() const noexcept {
+    return dacKeepAlive_.load(std::memory_order_relaxed);
+}
+
 void AudioEngine::setTestSignalSettings(
     const TestSignalSettings& settings) noexcept {
     testSequence_.fetch_add(1, std::memory_order_acq_rel);
@@ -367,6 +376,28 @@ void AudioEngine::applyPendingOutputSettings() noexcept {
 
 void AudioEngine::processOutput(int16_t* output, std::size_t frames) noexcept {
     eq_.process(output, frames);
+    const int keepAliveLevel = dacKeepAlive_.load(std::memory_order_relaxed);
+    if (keepAliveLevel > 0) {
+        // Some USB DACs auto-mute on digital silence and take 0.5-1 s to
+        // wake, cutting the head of every track. A constant noise floor
+        // keeps such DACs awake: LOW is about -89 dBFS RMS for exact-zero
+        // detectors and club PA gain, HIGH about -76 dBFS RMS for DACs
+        // with a higher silence threshold. Added after the limiter so EQ
+        // boosts cannot raise it.
+        for (std::size_t i = 0; i < frames * kChannels; ++i) {
+            uint32_t state = keepAliveNoiseState_;
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            keepAliveNoiseState_ = state;
+            const int noise = keepAliveLevel == 1
+                ? static_cast<int>((state >> 16) & 0x03U) - 2
+                : static_cast<int>((state >> 16) & 0x0fU) - 8;
+            const int mixed = static_cast<int>(output[i]) + noise;
+            output[i] = static_cast<int16_t>(
+                std::clamp(mixed, -32768, 32767));
+        }
+    }
     outputPeakSnapshot_.store(eq_.peak(), std::memory_order_relaxed);
     limiterReductionSnapshot_.store(eq_.limiterReductionDb(),
                                     std::memory_order_relaxed);
@@ -430,6 +461,18 @@ std::size_t AudioEngine::advanceSourceFrames(std::size_t frames) noexcept {
         }
         const std::size_t available = block->frames - blockOffset_;
         const std::size_t advance = std::min(frames, available);
+        for (std::size_t i = 0; i < advance; ++i) {
+            if (rateHistoryCount_ == 64) {
+                std::memmove(rateHistory_.data(), rateHistory_.data() + 2,
+                             63 * 2 * sizeof(int16_t));
+                rateHistoryCount_ = 63;
+            }
+            rateHistory_[rateHistoryCount_ * 2] =
+                block->samples[(blockOffset_ + i) * 2];
+            rateHistory_[rateHistoryCount_ * 2 + 1] =
+                block->samples[(blockOffset_ + i) * 2 + 1];
+            ++rateHistoryCount_;
+        }
         blockOffset_ += advance;
         frames -= advance;
         if (blockOffset_ == block->frames) {
@@ -490,6 +533,7 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
         blockOffset_ = 0;
         pendingAdvance_ = 0;
         phase_ = 0.0;
+        rateHistoryCount_ = 0;
         warmOffset_ = 0.0;
         warmPlaybackGeneration_.store(0, std::memory_order_relaxed);
         warmPlaybackEnd_.store(0, std::memory_order_relaxed);
@@ -638,31 +682,34 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
                 continue;
             }
             const std::size_t offset = static_cast<std::size_t>(warmOffset_);
-            const std::size_t next = std::min(offset + 1, activeWarmWindow_.frames - 1);
-            const std::size_t previous = offset == 0 ? 0 : offset - 1;
-            const std::size_t afterNext = std::min(next + 1,
-                                                   activeWarmWindow_.frames - 1);
             const float fraction = static_cast<float>(warmOffset_ -
                                                        static_cast<double>(offset));
-            for (int channel = 0; channel < kChannels; ++channel) {
-                const std::size_t sampleOffset = static_cast<std::size_t>(channel);
-                const float p0 = static_cast<float>(
-                    activeWarmWindow_.samples[previous * kChannels + sampleOffset]);
-                const float p1 = static_cast<float>(
-                    activeWarmWindow_.samples[offset * kChannels + sampleOffset]);
-                const float p2 = static_cast<float>(
-                    activeWarmWindow_.samples[next * kChannels + sampleOffset]);
-                const float p3 = static_cast<float>(
-                    activeWarmWindow_.samples[afterNext * kChannels + sampleOffset]);
-                const float t2 = fraction * fraction;
-                const float t3 = t2 * fraction;
-                const float value =
-                    (2.0f * t3 - 3.0f * t2 + 1.0f) * p1 +
-                    (t3 - 2.0f * t2 + fraction) * (p2 - p0) * 0.5f +
-                    (-2.0f * t3 + 3.0f * t2) * p2 +
-                    (t3 - t2) * (p3 - p1) * 0.5f;
-                out[produced * kChannels + sampleOffset] =
-                    static_cast<int16_t>(std::clamp(value, -32768.0f, 32767.0f));
+            if (rate_ == 1.0f && fraction == 0.0f) {
+                out[produced * kChannels] =
+                    activeWarmWindow_.samples[offset * kChannels];
+                out[produced * kChannels + 1] =
+                    activeWarmWindow_.samples[offset * kChannels + 1];
+            } else {
+                std::array<float, RateResampler::kTaps> coeff{};
+                RateResampler::coefficients(fraction, rate_, coeff);
+                float value[2] = {0.0f, 0.0f};
+                for (int tap = 0; tap < RateResampler::kTaps; ++tap) {
+                    const int index = static_cast<int>(offset) +
+                                      RateResampler::kFirstTap + tap;
+                    const std::size_t clamped = static_cast<std::size_t>(
+                        std::clamp(index, 0,
+                                   static_cast<int>(activeWarmWindow_.frames) - 1));
+                    const float c = coeff[static_cast<std::size_t>(tap)];
+                    value[0] += c * static_cast<float>(
+                        activeWarmWindow_.samples[clamped * kChannels]);
+                    value[1] += c * static_cast<float>(
+                        activeWarmWindow_.samples[clamped * kChannels + 1]);
+                }
+                for (int channel = 0; channel < kChannels; ++channel) {
+                    out[produced * kChannels + static_cast<std::size_t>(channel)] =
+                        static_cast<int16_t>(std::clamp(
+                            value[channel], -32768.0f, 32767.0f));
+                }
             }
             const double sourcePosition =
                 static_cast<double>(activeWarmWindow_.startFrame) +
@@ -705,32 +752,47 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
         }
 
         const float fraction = static_cast<float>(phase_);
-        const int16_t* previousSamples = blockOffset_ > 0
-            ? ring_.peekFrame(blockOffset_ - 1)
-            : ring_.peekFrame(blockOffset_);
-        const int16_t* nextSamples = ring_.peekFrame(blockOffset_ + 1);
-        const int16_t* afterNextSamples = ring_.peekFrame(blockOffset_ + 2);
         const float gain = fadeGain(static_cast<double>(position)) *
             loopBoundaryGain(static_cast<double>(position), loopInValue,
                              loopOutValue, loopEnabled);
-        for (int channel = 0; channel < kChannels; ++channel) {
-            const std::size_t channelIndex = static_cast<std::size_t>(channel);
-            const float p0 = static_cast<float>(previousSamples[channelIndex]);
-            const float p1 = static_cast<float>(block->samples[blockOffset_ * kChannels + channelIndex]);
-            const float p2 = static_cast<float>(nextSamples
-                ? nextSamples[channelIndex] : p1);
-            const float p3 = static_cast<float>(afterNextSamples
-                ? afterNextSamples[channelIndex] : p2);
-            const float t2 = fraction * fraction;
-            const float t3 = t2 * fraction;
-            const float value =
-                (2.0f * t3 - 3.0f * t2 + 1.0f) * p1 +
-                (t3 - 2.0f * t2 + fraction) * (p2 - p0) * 0.5f +
-                (-2.0f * t3 + 3.0f * t2) * p2 +
-                (t3 - t2) * (p3 - p1) * 0.5f;
-            out[produced * kChannels + channelIndex] =
-                static_cast<int16_t>(std::clamp(
-                    value * gain, -32768.0f, 32767.0f));
+        if (rate_ == 1.0f && fraction == 0.0f) {
+            for (int channel = 0; channel < kChannels; ++channel) {
+                const std::size_t channelIndex = static_cast<std::size_t>(channel);
+                out[produced * kChannels + channelIndex] =
+                    static_cast<int16_t>(std::clamp(
+                        static_cast<float>(
+                            block->samples[blockOffset_ * kChannels + channelIndex]) *
+                            gain,
+                        -32768.0f, 32767.0f));
+            }
+        } else {
+            std::array<float, RateResampler::kTaps> coeff{};
+            RateResampler::coefficients(fraction, rate_, coeff);
+            float value[2] = {0.0f, 0.0f};
+            for (int tap = 0; tap < RateResampler::kTaps; ++tap) {
+                const int index = static_cast<int>(blockOffset_) +
+                                  RateResampler::kFirstTap + tap;
+                const int16_t* samples = nullptr;
+                if (index >= 0) {
+                    samples = ring_.peekFrame(static_cast<std::size_t>(index));
+                } else if (rateHistoryCount_ +
+                               static_cast<std::size_t>(index) <
+                           rateHistoryCount_) {
+                    samples = &rateHistory_[(rateHistoryCount_ +
+                                             static_cast<std::size_t>(index)) * 2];
+                }
+                if (!samples) {
+                    samples = &block->samples[blockOffset_ * kChannels];
+                }
+                const float c = coeff[static_cast<std::size_t>(tap)];
+                value[0] += c * static_cast<float>(samples[0]);
+                value[1] += c * static_cast<float>(samples[1]);
+            }
+            for (int channel = 0; channel < kChannels; ++channel) {
+                out[produced * kChannels + static_cast<std::size_t>(channel)] =
+                    static_cast<int16_t>(std::clamp(
+                        value[channel] * gain, -32768.0f, 32767.0f));
+            }
         }
         positionSnapshot_.store(position, std::memory_order_relaxed);
 

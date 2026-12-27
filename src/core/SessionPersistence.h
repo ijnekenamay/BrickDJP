@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/ParametricEq.h"
+#include "input/input_map.h"
 
 #include <array>
 #include <cstdint>
@@ -38,5 +39,11 @@ bool saveThemeIndex(const std::filesystem::path& path, int index, std::string& e
 bool loadEqSettings(const std::filesystem::path& path, EqSettings& settings);
 bool saveEqSettings(const std::filesystem::path& path, const EqSettings& settings,
                     std::string& error);
+bool loadDacKeepAlive(const std::filesystem::path& path, int& level);
+bool saveDacKeepAlive(const std::filesystem::path& path, int level,
+                      std::string& error);
+bool loadKeyMap(const std::filesystem::path& path, KeyMap& map);
+bool saveKeyMap(const std::filesystem::path& path, const KeyMap& map,
+                std::string& error);
 
 } // namespace brickdjp

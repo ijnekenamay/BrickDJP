@@ -92,7 +92,8 @@ void testJumps(AppState& app, bool master) {
     for (bool hotCue : {true, false}) {
         const std::string label = std::string(mode) + (hotCue ? " hot cue" : " beat jump");
         int16_t before = 0;
-        check(seekAndPrime(app, 80000, before), label + ": prime positive audio");
+        const bool primed = seekAndPrime(app, 80000, before);
+        check(primed, label + ": prime positive audio, last=" + std::to_string(before));
         if (hotCue) {
             app.hotCues[0] = 48000;
             SDL_ControllerAxisEvent axis{};
@@ -116,7 +117,7 @@ void testJumps(AppState& app, bool master) {
             maximum = std::max(maximum, std::abs(int(samples[i * 2]) - previous));
             previous = samples[i * 2];
         }
-        check(samples.back() < -9000, label + ": negative target actually rendered");
+        check(samples.back() < -9000, label + ": negative target actually rendered, last=" + std::to_string(samples.back()));
         check(maximum <= 512, label + ": maximum adjacent step " + std::to_string(maximum));
         resetInputState(app);
     }

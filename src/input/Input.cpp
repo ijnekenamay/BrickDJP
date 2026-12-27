@@ -465,7 +465,8 @@ void loadPlaylistTrack(AppState& app) {
     }
 }
 
-constexpr int kSettingsItemCount = 9;
+constexpr int kSettingsItemCount = 11;
+constexpr int kKeyMapVisibleRows = 10;
 
 
 void applyEq(AppState& app) {
@@ -614,6 +615,52 @@ void adjustTestStick(AppState& app, bool vertical, int direction) {
     applyTestSignal(app);
 }
 
+int keyMapRowCount() {
+    int count = 1;  // RESET DEFAULTS row
+    for (const auto& binding : kInputMap)
+        if (keyActionRemappable(binding.action)) ++count;
+    return count;
+}
+
+InputAction keyMapActionAt(int row) {
+    for (const auto& binding : kInputMap) {
+        if (!keyActionRemappable(binding.action)) continue;
+        if (row-- == 0) return binding.action;
+    }
+    return InputAction::None;
+}
+
+void markKeyMapDirty(AppState& app) {
+    app.keyMapDirty = true;
+    app.keyMapDirtyAtMs = SDL_GetTicks();
+}
+
+void captureKeyBinding(AppState& app, uint8_t modifiers, InputButton button) {
+    const InputAction action = keyMapActionAt(app.keyMapSelected);
+    if (action == InputAction::None) return;
+    const InputAction swapped =
+        assignKeyBinding(app.keyMap, action, modifiers, button);
+    app.keyMapListening = false;
+    app.keyMapL2Down = false;
+    app.keyMapL2Used = false;
+    markKeyMapDirty(app);
+    const KeyBinding* binding = findActionBinding(app.keyMap, action);
+    app.keyMapMessage = std::string(inputActionName(action)) + " -> " +
+                        (binding ? keyBindingLabel(*binding) : "?");
+    if (swapped != InputAction::None)
+        app.keyMapMessage +=
+            std::string("  (SWAPPED WITH ") + inputActionName(swapped) + ")";
+}
+
+void resetKeyBinding(AppState& app) {
+    const InputAction action = keyMapActionAt(app.keyMapSelected);
+    if (action == InputAction::None) return;
+    const KeyMap defaults = defaultKeyMap();
+    const KeyBinding* fallback = findActionBinding(defaults, action);
+    if (!fallback) return;
+    captureKeyBinding(app, fallback->modifiers, fallback->button);
+}
+
 void openSettings(AppState& app) {
     app.settingsReturnBrowsing = app.browsing;
     app.settingsOpen = true;
@@ -625,6 +672,7 @@ void openSettings(AppState& app) {
 }
 
 void closeSettings(AppState& app) {
+    app.keyMapListening = false;
     app.settingsOpen = false;
     app.settingsPage = SettingsPage::Main;
     app.quitHolding = false;
@@ -635,13 +683,21 @@ void closeSettings(AppState& app) {
 
 void settingsAdjust(AppState& app, int direction) {
     switch (app.settingsSelected) {
-        case 2: changeTheme(app, direction); break;
-        case 3: setTempoRange(app, app.tempoRangeIndex + direction); break;
-        case 4:
+        case 3: changeTheme(app, direction); break;
+        case 4: setTempoRange(app, app.tempoRangeIndex + direction); break;
+        case 5:
             app.quantize = !app.quantize;
             app.status = app.quantize ? "QUANTIZE ON" : "QUANTIZE OFF";
             break;
-        case 5: toggleMasterTempo(app); break;
+        case 6: toggleMasterTempo(app); break;
+        case 9:
+            app.dacKeepAlive = (app.dacKeepAlive + (direction > 0 ? 1 : 2)) % 3;
+            app.audio.setDacKeepAlive(app.dacKeepAlive);
+            app.dacKeepAliveDirty = true;
+            app.status = app.dacKeepAlive == 0 ? "DAC KEEP ALIVE OFF"
+                : app.dacKeepAlive == 1 ? "DAC KEEP ALIVE LOW"
+                                        : "DAC KEEP ALIVE HIGH";
+            break;
         default: break;
     }
 }
@@ -654,19 +710,34 @@ void settingsActivate(AppState& app) {
             break;
         case 1: openTuner(app); break;
         case 2:
+            app.settingsPage = SettingsPage::KeyMap;
+            app.keyMapListening = false;
+            app.keyMapMessage.clear();
+            break;
         case 3:
         case 4:
         case 5:
+        case 6:
+        case 9:
             settingsAdjust(app, 1);
             break;
-        case 6: app.settingsPage = SettingsPage::Help; break;
-        case 7: app.settingsPage = SettingsPage::About; break;
+        case 7: app.settingsPage = SettingsPage::Help; break;
+        case 8: app.settingsPage = SettingsPage::About; break;
         default: break;  // Quit requires holding A.
     }
 }
 
 void listStep(AppState& app, int direction) {
     if (app.settingsOpen) {
+        if (app.settingsPage == SettingsPage::KeyMap) {
+            if (app.keyMapListening) return;
+            app.keyMapSelected = std::clamp(
+                app.keyMapSelected + direction, 0, keyMapRowCount() - 1);
+            app.keyMapOffset = browserScrollOffset(
+                app.keyMapSelected, app.keyMapOffset, keyMapRowCount(),
+                kKeyMapVisibleRows);
+            return;
+        }
         if (app.settingsPage != SettingsPage::Main) return;
         app.settingsSelected = std::clamp(app.settingsSelected + direction, 0,
                                           kSettingsItemCount - 1);
@@ -819,6 +890,7 @@ int browseRowsForStage(HoldRepeater::Stage stage) {
 }
 
 void startDpadHold(AppState& app, bool up) {
+    app.dpadHoldFine = false;
     const uint32_t now = SDL_GetTicks();
     const int sign = up ? -1 : 1;  // browser: up moves toward row 0
     if (app.browsing || app.settingsOpen) {
@@ -852,8 +924,14 @@ void resetInputState(AppState& app) {
     app.browserRightTrigger = false;
     cancelBpmClearHold(app);
     app.leftTriggerDown = false;
+    app.leftTriggerUsed = false;
     app.rightTriggerDown = false;
     app.rightTriggerUsed = false;
+    app.activeDeckActions.fill(InputAction::None);
+    app.dpadHoldFine = false;
+    app.keyMapListening = false;
+    app.keyMapL2Down = false;
+    app.keyMapL2Used = false;
     app.functionDown = false;
     app.shiftDown = false;
     app.selectDown = false;
@@ -981,6 +1059,34 @@ void handleKeyDown(AppState& app, const SDL_KeyboardEvent& event) {
         return;
     }
     if (app.settingsOpen) {
+        if (app.settingsPage == SettingsPage::KeyMap) {
+            if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) {
+                if (app.keyMapListening) {
+                    app.keyMapListening = false;
+                    app.keyMapMessage = "CANCELLED";
+                } else app.settingsPage = SettingsPage::Main;
+            } else if (app.keyMapListening) {
+                // Capture is controller-only; ignore other keys.
+            } else if (key == SDLK_UP) startDpadHold(app, true);
+            else if (key == SDLK_DOWN) startDpadHold(app, false);
+            else if (key == SDLK_LEFT || key == SDLK_PAGEUP)
+                listStep(app, -kKeyMapVisibleRows);
+            else if (key == SDLK_RIGHT || key == SDLK_PAGEDOWN)
+                listStep(app, kKeyMapVisibleRows);
+            else if (key == SDLK_y) resetKeyBinding(app);
+            else if (key == SDLK_RETURN) {
+                if (app.keyMapSelected == keyMapRowCount() - 1) {
+                    app.keyMap = defaultKeyMap();
+                    markKeyMapDirty(app);
+                    app.keyMapMessage = "KEY MAP RESET TO DEFAULTS";
+                } else {
+                    app.keyMapListening = true;
+                    app.keyMapListeningSinceMs = SDL_GetTicks();
+                    app.keyMapMessage = "PRESS CONTROLLER BUTTON";
+                }
+            }
+            return;
+        }
         if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) {
             if (app.settingsPage != SettingsPage::Main)
                 app.settingsPage = SettingsPage::Main;
@@ -990,10 +1096,12 @@ void handleKeyDown(AppState& app, const SDL_KeyboardEvent& event) {
         else if (key == SDLK_LEFT) settingsAdjust(app, -1);
         else if (key == SDLK_RIGHT) settingsAdjust(app, 1);
         else if (key == SDLK_RETURN) {
-            if (app.settingsSelected == kSettingsItemCount - 1) {
+            if (app.settingsPage == SettingsPage::Main &&
+                app.settingsSelected == kSettingsItemCount - 1) {
                 app.quitHolding = true;
                 app.quitHoldStartMs = SDL_GetTicks();
-            } else settingsActivate(app);
+            } else if (app.settingsPage == SettingsPage::Main)
+                settingsActivate(app);
         }
         return;
     }
@@ -1156,6 +1264,12 @@ void updateInputRepeat(AppState& app, uint32_t nowMs) {
                 });
         }
     }
+    if (app.keyMapListening &&
+        nowMs - app.keyMapListeningSinceMs >= 10000U) {
+        app.keyMapListening = false;
+        app.keyMapL2Down = false;
+        app.keyMapMessage = "CANCELLED";
+    }
     if (app.settingsOpen && app.quitHolding &&
         nowMs - app.quitHoldStartMs >= 1000U) {
         app.quitHolding = false;
@@ -1182,8 +1296,7 @@ void updateInputRepeat(AppState& app, uint32_t nowMs) {
     }
     if (app.editHold.active()) {
         app.editHold.poll(nowMs, true, [&](int direction, HoldRepeater::Stage stage) {
-            if (!app.functionDown || app.browsing || app.settingsOpen ||
-                !requireBpm(app)) return;
+            if (app.browsing || app.settingsOpen || !requireBpm(app)) return;
             const bool fast = stage != HoldRepeater::Slow;
             if (app.editHoldIsBpm) {
                 editBpm(app, app.bpmModel.nudge(direction *
@@ -1200,7 +1313,7 @@ void updateInputRepeat(AppState& app, uint32_t nowMs) {
         app.dpadHold.release();
         return;
     }
-    const bool fine = app.functionDown || app.shiftDown;
+    const bool fine = app.functionDown || app.shiftDown || app.dpadHoldFine;
     if (app.dpadHoldIsTempo) {
         app.dpadHold.poll(nowMs, !fine, [&](int direction, HoldRepeater::Stage stage) {
             const double step = fine ? kTempoFineStep
@@ -1212,6 +1325,83 @@ void updateInputRepeat(AppState& app, uint32_t nowMs) {
         app.dpadHold.poll(nowMs, true, [&](int direction, HoldRepeater::Stage stage) {
             listStep(app, direction * browseRowsForStage(stage));
         });
+    }
+}
+
+void dispatchDeckAction(AppState& app, InputAction action, InputButton mapped,
+                        uint32_t timestampMs) {
+    switch (action) {
+        case InputAction::Settings: openSettings(app); break;
+        case InputAction::Tuner: openTuner(app); break;
+        case InputAction::Play: togglePlay(app); break;
+        case InputAction::Cue: startCuePreview(app); break;
+        case InputAction::Tap: tapTempo(app, timestampMs); break;
+        case InputAction::Quantize: toggleQuantize(app); break;
+        case InputAction::TempoUp: case InputAction::FineUp:
+            startDpadHold(app, true);
+            app.dpadHoldFine = action == InputAction::FineUp;
+            break;
+        case InputAction::TempoDown: case InputAction::FineDown:
+            startDpadHold(app, false);
+            app.dpadHoldFine = action == InputAction::FineDown;
+            break;
+        case InputAction::JumpLeft: beatJump(app, -1); break;
+        case InputAction::JumpRight: beatJump(app, 1); break;
+        case InputAction::BendDown: pitchBend(app, -0.04f); break;
+        case InputAction::BendUp: pitchBend(app, 0.04f); break;
+        case InputAction::Page: app.hotCuePage = 1 - app.hotCuePage; break;
+        case InputAction::Range: cycleTempoRange(app); break;
+        case InputAction::Browse: resetInputState(app); openBrowser(app); break;
+        case InputAction::Loop: cycleLoopController(app); break;
+        case InputAction::LoopDouble: adjustLoopLengthController(app, true); break;
+        case InputAction::LoopHalf: adjustLoopLengthController(app, false); break;
+        case InputAction::JumpLess: case InputAction::JumpMore:
+            app.beatJumpIndex = std::clamp(
+                app.beatJumpIndex + (action == InputAction::JumpMore ? 1 : -1),
+                0, 5);
+            app.status = "BEAT JUMP " +
+                         std::to_string(1 << app.beatJumpIndex) + " BEATS";
+            break;
+        case InputAction::BpmDouble:
+            if (requireBpm(app)) editBpm(app, app.bpmModel.scale(2.0), "BPM x2");
+            break;
+        case InputAction::BpmHalf:
+            if (requireBpm(app)) editBpm(app, app.bpmModel.scale(0.5), "BPM /2");
+            break;
+        case InputAction::ClearBpm: startBpmClearHold(app); break;
+        case InputAction::HotA: case InputAction::HotB:
+        case InputAction::HotC: case InputAction::HotD:
+            activateHotCue(app, app.hotCuePage * 4 +
+                static_cast<int>(action) - static_cast<int>(InputAction::HotA),
+                false);
+            break;
+        case InputAction::DeleteA: case InputAction::DeleteB:
+        case InputAction::DeleteC: case InputAction::DeleteD:
+            activateHotCue(app, app.hotCuePage * 4 +
+                static_cast<int>(action) - static_cast<int>(InputAction::DeleteA),
+                true);
+            break;
+        case InputAction::GridLeft: case InputAction::GridRight:
+        case InputAction::BpmDown: case InputAction::BpmUp: {
+            const bool bpm =
+                action == InputAction::BpmDown || action == InputAction::BpmUp;
+            const int direction = (action == InputAction::GridLeft ||
+                                   action == InputAction::BpmDown) ? -1 : 1;
+            if (requireBpm(app)) {
+                if (bpm)
+                    editBpm(app, app.bpmModel.nudge(direction * kBpmFineStep),
+                            "BPM ADJUSTED");
+                else
+                    editBpm(app,
+                            app.bpmModel.shiftPhaseMs(direction * kPhaseFineMs),
+                            "GRID SHIFTED");
+                app.editHoldButton = mapped;
+                app.editHoldIsBpm = bpm;
+                app.editHold.press(direction, timestampMs);
+            }
+            break;
+        }
+        default: break;
     }
 }
 
@@ -1278,6 +1468,51 @@ void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool
             return;
         }
         if (!known) return;
+        if (app.settingsPage == SettingsPage::KeyMap) {
+            if (app.keyMapListening) {
+                if (app.functionDown && mapped == InputButton::Start) {
+                    app.keyMapListening = false;
+                    app.keyMapL2Down = false;
+                    app.keyMapMessage = "CANCELLED";
+                } else {
+                    uint8_t modifiers =
+                        app.functionDown ? FunctionModifier : NoModifier;
+                    if (app.keyMapL2Down) {
+                        modifiers |= L2Modifier;
+                        app.keyMapL2Used = true;
+                    }
+                    captureKeyBinding(app, modifiers, mapped);
+                }
+            } else if (mapped == InputButton::Up ||
+                       mapped == InputButton::Down) {
+                startDpadHold(app, mapped == InputButton::Up);
+            } else if (mapped == InputButton::Left ||
+                       mapped == InputButton::L1) {
+                listStep(app, -kKeyMapVisibleRows);
+            } else if (mapped == InputButton::Right ||
+                       mapped == InputButton::R1) {
+                listStep(app, kKeyMapVisibleRows);
+            } else if (mapped == InputButton::A) {
+                if (app.keyMapSelected == keyMapRowCount() - 1) {
+                    app.keyMap = defaultKeyMap();
+                    markKeyMapDirty(app);
+                    app.keyMapMessage = "KEY MAP RESET TO DEFAULTS";
+                } else {
+                    app.keyMapListening = true;
+                    app.keyMapListeningSinceMs =
+                        timestampMs ? timestampMs : SDL_GetTicks();
+                    app.keyMapL2Down = false;
+                    app.keyMapL2Used = false;
+                    app.keyMapMessage = "PRESS BUTTON  (FN / L2 + BUTTON OK)";
+                }
+            } else if (mapped == InputButton::Y) {
+                resetKeyBinding(app);
+            } else if (mapped == InputButton::B ||
+                       mapped == InputButton::Start) {
+                app.settingsPage = SettingsPage::Main;
+            }
+            return;
+        }
         if (app.functionDown && mapped == InputButton::Start) {
             closeSettings(app);
         } else if (mapped == InputButton::Up || mapped == InputButton::Down) {
@@ -1374,19 +1609,29 @@ void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool
         return;
     }
     if (!down) {
-        if (button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER ||
-            button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) pitchBend(app, 0.0f);
-        if (button == kPrintedB) {
-            endCuePreview(app);
-            cancelBpmClearHold(app);
+        if (known) {
+            InputAction& active =
+                app.activeDeckActions[static_cast<std::size_t>(mapped)];
+            if (active == InputAction::BendDown ||
+                active == InputAction::BendUp) pitchBend(app, 0.0f);
+            const KeyBinding* cue = findActionBinding(app.keyMap,
+                                                      InputAction::Cue);
+            if (active == InputAction::Cue ||
+                (active == InputAction::None && cue &&
+                 cue->modifiers == 0 && cue->button == mapped))
+                endCuePreview(app);
+            if (active == InputAction::ClearBpm) cancelBpmClearHold(app);
+            if (active == InputAction::TempoUp ||
+                active == InputAction::FineUp) stopDpadHold(app, true);
+            if (active == InputAction::TempoDown ||
+                active == InputAction::FineDown) stopDpadHold(app, false);
+            if (app.editHoldButton == mapped) app.editHold.release();
+            active = InputAction::None;
         }
         if (button == SDL_CONTROLLER_BUTTON_LEFTSTICK && app.browsing) {
             resetInputState(app);
             app.browsing = false;
         }
-        if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) stopDpadHold(app, true);
-        if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) stopDpadHold(app, false);
-        if (known && app.editHoldButton == mapped) app.editHold.release();
         if (button == SDL_CONTROLLER_BUTTON_START) app.startDown = false;
         if (button == SDL_CONTROLLER_BUTTON_BACK) app.selectDown = false;
         return;
@@ -1396,71 +1641,20 @@ void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool
     if (!known) return;
 
     uint8_t modifiers = app.functionDown ? FunctionModifier : NoModifier;
-    if (app.leftTriggerDown &&
-        (mapped == InputButton::A || mapped == InputButton::B ||
-         mapped == InputButton::X || mapped == InputButton::Y)) {
+    if (app.leftTriggerDown) {
         modifiers |= L2Modifier;
+        app.leftTriggerUsed = true;
     }
-    const InputBinding* binding = findInputBinding(modifiers, mapped);
+    const KeyBinding* binding = findKeyBinding(app.keyMap, modifiers, mapped);
+    if (!binding && (modifiers & L2Modifier)) {
+        binding = findKeyBinding(
+            app.keyMap,
+            static_cast<uint8_t>(modifiers & ~L2Modifier), mapped);
+    }
     if (!binding) return;
-    const InputAction action = binding->action;
-    if (action == InputAction::Settings) {
-        openSettings(app);
-        return;
-    }
-    if (action == InputAction::Tuner) {
-        openTuner(app);
-        return;
-    }
-    switch (action) {
-        case InputAction::Play: togglePlay(app); break;
-        case InputAction::Cue: startCuePreview(app); break;
-        case InputAction::Tap: tapTempo(app, timestampMs); break;
-        case InputAction::Quantize: toggleQuantize(app); break;
-        case InputAction::TempoUp: case InputAction::FineUp: startDpadHold(app, true); break;
-        case InputAction::TempoDown: case InputAction::FineDown: startDpadHold(app, false); break;
-        case InputAction::JumpLeft: beatJump(app, -1); break;
-        case InputAction::JumpRight: beatJump(app, 1); break;
-        case InputAction::BendDown: pitchBend(app, -0.04f); break;
-        case InputAction::BendUp: pitchBend(app, 0.04f); break;
-        case InputAction::Page: app.hotCuePage = 1 - app.hotCuePage; break;
-        case InputAction::Range: cycleTempoRange(app); break;
-        case InputAction::Browse: resetInputState(app); openBrowser(app); break;
-        case InputAction::BpmDouble:
-            if (requireBpm(app)) editBpm(app, app.bpmModel.scale(2.0), "BPM x2");
-            break;
-        case InputAction::BpmHalf:
-            if (requireBpm(app)) editBpm(app, app.bpmModel.scale(0.5), "BPM /2");
-            break;
-        case InputAction::ClearBpm: startBpmClearHold(app); break;
-        case InputAction::HotA: case InputAction::HotB:
-        case InputAction::HotC: case InputAction::HotD:
-            activateHotCue(app, app.hotCuePage * 4 +
-                static_cast<int>(action) - static_cast<int>(InputAction::HotA), false);
-            break;
-        case InputAction::DeleteA: case InputAction::DeleteB:
-        case InputAction::DeleteC: case InputAction::DeleteD:
-            activateHotCue(app, app.hotCuePage * 4 +
-                static_cast<int>(action) - static_cast<int>(InputAction::DeleteA), true);
-            break;
-        case InputAction::GridLeft: case InputAction::GridRight:
-        case InputAction::BpmDown: case InputAction::BpmUp: {
-            const bool bpm = action == InputAction::BpmDown || action == InputAction::BpmUp;
-            const int direction = (action == InputAction::GridLeft ||
-                                   action == InputAction::BpmDown) ? -1 : 1;
-            if (requireBpm(app)) {
-                if (bpm) editBpm(app, app.bpmModel.nudge(direction * kBpmFineStep), "BPM ADJUSTED");
-                else editBpm(app, app.bpmModel.shiftPhaseMs(direction * kPhaseFineMs), "GRID SHIFTED");
-                app.editHoldButton = mapped;
-                app.editHoldIsBpm = bpm;
-                app.editHold.press(direction, timestampMs);
-            }
-            break;
-        }
-        default: break;
-    }
+    app.activeDeckActions[static_cast<std::size_t>(mapped)] = binding->action;
+    dispatchDeckAction(app, binding->action, mapped, timestampMs);
 }
-
 void handleControllerAxis(AppState& app, const SDL_ControllerAxisEvent& event) {
     if (app.tunerOpen) {
         if (event.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
@@ -1480,7 +1674,46 @@ void handleControllerAxis(AppState& app, const SDL_ControllerAxisEvent& event) {
         }
         return;
     }
-    if (app.settingsOpen) return;
+    if (app.settingsOpen) {
+        if (app.settingsPage == SettingsPage::KeyMap && app.keyMapListening) {
+            const uint8_t modifiers =
+                (app.functionDown ? FunctionModifier : NoModifier) |
+                (app.keyMapL2Down ? L2Modifier : NoModifier);
+            if (event.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) {
+                const bool pressed =
+                    static_cast<int>(event.value) >= kTriggerPressThreshold;
+                if (pressed && !app.keyMapL2Down) {
+                    app.keyMapL2Down = true;
+                    app.keyMapL2Used = false;
+                } else if (!pressed && app.keyMapL2Down) {
+                    const bool used = app.keyMapL2Used;
+                    app.keyMapL2Down = false;
+                    if (!used) {
+                        captureKeyBinding(
+                            app,
+                            app.functionDown ? FunctionModifier : NoModifier,
+                            InputButton::L2);
+                    }
+                }
+            } else if (event.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+                if (static_cast<int>(event.value) >= kTriggerPressThreshold)
+                    captureKeyBinding(app, modifiers, InputButton::R2);
+            } else if (event.axis == SDL_CONTROLLER_AXIS_RIGHTY ||
+                       event.axis == SDL_CONTROLLER_AXIS_RIGHTX) {
+                const int value = static_cast<int>(event.value);
+                if (value < -14000 || value > 14000) {
+                    const InputButton mapped =
+                        event.axis == SDL_CONTROLLER_AXIS_RIGHTY
+                            ? (value < 0 ? InputButton::StickUp
+                                         : InputButton::StickDown)
+                            : (value < 0 ? InputButton::StickLeft
+                                         : InputButton::StickRight);
+                    captureKeyBinding(app, modifiers, mapped);
+                }
+            }
+        }
+        return;
+    }
     if (app.browsing) {
         if (app.browserMode != BrowserMode::Files) return;
         if (event.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
@@ -1506,18 +1739,37 @@ void handleControllerAxis(AppState& app, const SDL_ControllerAxisEvent& event) {
             if (pressed && !app.leftTriggerDown) {
                 if (app.rightTriggerDown) app.rightTriggerUsed = true;
                 if (app.functionDown) cancelBpmClearHold(app);
+                app.leftTriggerUsed = false;
+            } else if (!pressed && app.leftTriggerDown &&
+                       !app.leftTriggerUsed) {
+                const uint8_t modifiers =
+                    app.functionDown ? FunctionModifier : NoModifier;
+                const KeyBinding* binding =
+                    findKeyBinding(app.keyMap, modifiers, InputButton::L2);
+                if (binding && keyActionRemappable(binding->action))
+                    dispatchDeckAction(app, binding->action, InputButton::L2,
+                                       event.timestamp);
             }
             app.leftTriggerDown = pressed;
         } else if (pressed && !app.rightTriggerDown) {
             app.rightTriggerDown = true;
-            app.rightTriggerUsed = app.leftTriggerDown || app.functionDown;
+            app.rightTriggerUsed = app.leftTriggerDown;
+            app.rightTriggerModifiers =
+                app.functionDown ? FunctionModifier : NoModifier;
             app.rightTriggerDownAtMs = event.timestamp;
         } else if (!pressed && app.rightTriggerDown) {
             const bool tap = !app.rightTriggerUsed &&
                 event.timestamp - app.rightTriggerDownAtMs <= kLoopTapMaxMs;
             app.rightTriggerDown = false;
-            if (tap && !app.browsing && findInputBinding(0, InputButton::R2))
-                cycleLoopController(app);
+            if (tap && !app.browsing) {
+                const KeyBinding* binding = findKeyBinding(
+                    app.keyMap, app.rightTriggerModifiers, InputButton::R2);
+                if (!binding)
+                    binding = findKeyBinding(app.keyMap, 0, InputButton::R2);
+                if (binding)
+                    dispatchDeckAction(app, binding->action, InputButton::R2,
+                                       event.timestamp);
+            }
         }
         return;
     }
@@ -1530,20 +1782,19 @@ void handleControllerAxis(AppState& app, const SDL_ControllerAxisEvent& event) {
             previous = direction;
             if (direction == 0) return;
             if (app.rightTriggerDown) app.rightTriggerUsed = true;
-            if (app.browsing || app.functionDown) return;
+            if (app.browsing) return;
             const InputButton mapped = event.axis == SDL_CONTROLLER_AXIS_RIGHTY
                 ? (direction < 0 ? InputButton::StickUp : InputButton::StickDown)
                 : (direction < 0 ? InputButton::StickLeft : InputButton::StickRight);
-            const InputBinding* binding = findInputBinding(0, mapped);
+            uint8_t modifiers =
+                app.functionDown ? FunctionModifier : NoModifier;
+            if (app.leftTriggerDown) modifiers |= L2Modifier;
+            const KeyBinding* binding =
+                findKeyBinding(app.keyMap, modifiers, mapped);
+            if (!binding && modifiers != 0)
+                binding = findKeyBinding(app.keyMap, 0, mapped);
             if (!binding) return;
-            if (binding->action == InputAction::LoopDouble ||
-                binding->action == InputAction::LoopHalf) {
-                adjustLoopLengthController(app, binding->action == InputAction::LoopDouble);
-            } else {
-                app.beatJumpIndex = std::clamp(app.beatJumpIndex +
-                    (binding->action == InputAction::JumpMore ? 1 : -1), 0, 5);
-                app.status = "BEAT JUMP " + std::to_string(1 << app.beatJumpIndex) + " BEATS";
-            }
+            dispatchDeckAction(app, binding->action, mapped, event.timestamp);
         }
         return;
     }

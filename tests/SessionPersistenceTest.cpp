@@ -146,6 +146,41 @@ int main() {
     }
     std::filesystem::remove(eqPath);
 
+    const auto keyMapPath = directory / "keymap.txt";
+    brickdjp::KeyMap keyMap = brickdjp::defaultKeyMap();
+    brickdjp::assignKeyBinding(keyMap, brickdjp::InputAction::Play,
+                               brickdjp::FunctionModifier,
+                               brickdjp::InputButton::X);
+    brickdjp::KeyMap loadedKeyMap = brickdjp::defaultKeyMap();
+    if (!brickdjp::saveKeyMap(keyMapPath, keyMap, error) ||
+        !brickdjp::loadKeyMap(keyMapPath, loadedKeyMap) ||
+        loadedKeyMap[0].modifiers != brickdjp::FunctionModifier ||
+        loadedKeyMap[0].button != brickdjp::InputButton::X ||
+        !brickdjp::validKeyMap(loadedKeyMap)) {
+        std::cerr << "Key map persistence failed: " << error << '\n';
+        return 1;
+    }
+    {
+        std::ofstream corrupt(keyMapPath, std::ios::binary | std::ios::trunc);
+        corrupt << "broken";
+    }
+    if (brickdjp::loadKeyMap(keyMapPath, loadedKeyMap) ||
+        loadedKeyMap[0].button != brickdjp::InputButton::X) {
+        std::cerr << "Invalid key map was accepted\n";
+        return 1;
+    }
+    std::filesystem::remove(keyMapPath);
+
+    const auto keepAlivePath = directory / "dac-keep-alive.txt";
+    int keepAlive = 0;
+    if (!brickdjp::saveDacKeepAlive(keepAlivePath, 2, error) ||
+        !brickdjp::loadDacKeepAlive(keepAlivePath, keepAlive) ||
+        keepAlive != 2) {
+        std::cerr << "DAC keep-alive persistence failed: " << error << '\n';
+        return 1;
+    }
+    std::filesystem::remove(keepAlivePath);
+
     std::error_code cleanupError;
     std::filesystem::remove(rangePath, cleanupError);
     std::filesystem::remove(path, cleanupError);
