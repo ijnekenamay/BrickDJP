@@ -115,6 +115,37 @@ int main() {
     }
     std::filesystem::remove(themePath);
 
+    const auto eqPath = directory / "eq-settings.txt";
+    brickdjp::EqSettings eq;
+    eq.preset = brickdjp::EqPreset::User;
+    eq.bypass = true;
+    eq.userOverallGainDb = -2.5f;
+    eq.userBands[0].frequency = 65.0f;
+    eq.userBands[0].gainDb = 3.0f;
+    eq.userBands[4].q = 1.25f;
+    brickdjp::EqSettings loadedEq;
+    if (!brickdjp::saveEqSettings(eqPath, eq, error) ||
+        !brickdjp::loadEqSettings(eqPath, loadedEq) ||
+        loadedEq.preset != brickdjp::EqPreset::User || !loadedEq.bypass ||
+        loadedEq.userOverallGainDb != -2.5f ||
+        loadedEq.userBands[0].frequency != 65.0f ||
+        loadedEq.userBands[0].gainDb != 3.0f ||
+        loadedEq.userBands[4].q != 1.25f) {
+        std::cerr << "EQ persistence failed: " << error << '\n';
+        return 1;
+    }
+    {
+        std::ofstream corrupt(eqPath, std::ios::binary | std::ios::trunc);
+        corrupt << "broken";
+    }
+    loadedEq.preset = brickdjp::EqPreset::Donshari;
+    if (brickdjp::loadEqSettings(eqPath, loadedEq) ||
+        loadedEq.preset != brickdjp::EqPreset::Donshari) {
+        std::cerr << "Invalid EQ settings were accepted\n";
+        return 1;
+    }
+    std::filesystem::remove(eqPath);
+
     std::error_code cleanupError;
     std::filesystem::remove(rangePath, cleanupError);
     std::filesystem::remove(path, cleanupError);

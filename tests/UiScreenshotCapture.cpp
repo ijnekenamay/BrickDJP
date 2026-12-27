@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <memory>
 #include <filesystem>
 #include <iostream>
@@ -133,6 +134,10 @@ enum class CaptureState {
     Browser,
     BrowserTabs,
     BrowserLong,
+    Playlists,
+    PlaylistTracks,
+    Settings,
+        Tuner,
     BpmUnset,
     BpmSet
 };
@@ -243,10 +248,55 @@ bool captureState(SDL_Window* window, SDL_Renderer* renderer,
                 filename = state == CaptureState::Browser ? "ui-browser.bmp" :
                     state == CaptureState::BrowserTabs ? "ui-browser-tabs.bmp" :
                                                          "ui-browser-long.bmp";
+            } else if (state == CaptureState::Playlists ||
+                       state == CaptureState::PlaylistTracks) {
+                app.browsing = true;
+                app.directory = outputDirectory / "mock-library";
+                fs::create_directories(app.directory);
+                brickdjp::Playlist playlist;
+                playlist.name = "Warehouse Set";
+                playlist.path = app.directory / "playlists" / "Warehouse Set.m3u8";
+                const std::array<const char*, 6> names{{
+                    "Neon Circuit", "Midnight Signal", "Warehouse Echo",
+                    "Afterhours Drive", "Blue Voltage", "Last Train Home"
+                }};
+                for (const char* name : names) {
+                    const fs::path track =
+                        app.directory / (std::string(name) + ".mp3");
+                    std::ofstream(track) << "mock";
+                    playlist.entries.push_back({track, name, -1});
+                }
+                app.playlists = {playlist};
+                brickdjp::Playlist second;
+                second.name = "Sunset Drive";
+                second.entries = playlist.entries;
+                second.entries.resize(3);
+                app.playlists.push_back(second);
+                app.currentPlaylist = playlist;
+                app.browserMode = state == CaptureState::Playlists
+                    ? brickdjp::BrowserMode::Playlists
+                    : brickdjp::BrowserMode::PlaylistTracks;
+                app.playlistTrackSelected = 1;
+                filename = state == CaptureState::Playlists
+                    ? "ui-playlists.bmp" : "ui-playlist-tracks.bmp";
+            } else if (state == CaptureState::Settings) {
+                app.settingsOpen = true;
+                app.settingsSelected = 1;
+                app.masterTempo = true;
+                filename = "ui-settings.bmp";
+            } else if (state == CaptureState::Tuner) {
+                app.tunerOpen = true;
+                app.eqSettings.preset = brickdjp::EqPreset::Donshari;
+                app.tunerSelectedBand = 0;
+                filename = "ui-tuner.bmp";
             }
 
             const bool browser = state == CaptureState::Browser ||
-                state == CaptureState::BrowserTabs || state == CaptureState::BrowserLong;
+                state == CaptureState::BrowserTabs || state == CaptureState::BrowserLong ||
+                state == CaptureState::Playlists ||
+                state == CaptureState::PlaylistTracks ||
+                state == CaptureState::Settings ||
+                state == CaptureState::Tuner;
             if (ready && state != CaptureState::Normal && !browser && !app.audio.play()) {
                 std::cerr << "Could not start mock playback\n";
             } else if (ready) {
@@ -316,6 +366,10 @@ int main(int argc, char** argv) {
         const bool checkLoopIcon = selection == "loop-icon-check";
         if (selection == "browser-tabs") state = CaptureState::BrowserTabs;
         else if (selection == "browser-long") state = CaptureState::BrowserLong;
+        else if (selection == "playlists") state = CaptureState::Playlists;
+        else if (selection == "playlist-tracks") state = CaptureState::PlaylistTracks;
+        else if (selection == "settings") state = CaptureState::Settings;
+        else if (selection == "tuner") state = CaptureState::Tuner;
         else if (checkLoopIcon) state = CaptureState::Normal;
         else if (selection != "browser") {
             std::cerr << "Unknown capture state: " << selection << '\n';
@@ -337,6 +391,12 @@ int main(int argc, char** argv) {
                                      CaptureState::BrowserTabs)) result = 1;
     if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
                                      CaptureState::BrowserLong)) result = 1;
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
+                                     CaptureState::Playlists)) result = 1;
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
+                                     CaptureState::PlaylistTracks)) result = 1;
+    if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
+                                     CaptureState::Settings)) result = 1;
     if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,
                                      CaptureState::BpmUnset)) result = 1;
     if (argc == 2 && result == 0 && !captureState(window, renderer, outputDirectory,

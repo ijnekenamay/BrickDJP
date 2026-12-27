@@ -1,5 +1,7 @@
 #include "core/Browser.h"
 
+#include "core/Playlist.h"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -93,7 +95,8 @@ bool audioFile(const fs::path& path) {
     std::transform(ext.begin(), ext.end(), ext.begin(),
         [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return ext == ".wav" || ext == ".mp3" || ext == ".flac" ||
-           ext == ".m4a" || ext == ".aac";
+           ext == ".m4a" || ext == ".aac" ||
+           ext == ".aif" || ext == ".aiff";
 }
 
 BrowserListing scanDirectory(fs::path directory, const std::atomic<uint64_t>& serial,
@@ -130,8 +133,10 @@ BrowserListing scanDirectory(fs::path directory, const std::atomic<uint64_t>& se
             result.error = "CANNOT READ FOLDER ENTRY: " + typeError.message();
             return result;
         }
-        if (folder || (regular && audioFile(it->path()))) {
-            result.entries.push_back(makeBrowserEntry(it->path().filename().u8string(), folder));
+        const bool playlist = regular && isPlaylistFile(it->path());
+        if (folder || (regular && (audioFile(it->path()) || playlist))) {
+            result.entries.push_back(makeBrowserEntry(
+                it->path().filename().u8string(), folder, playlist));
         }
     }
     if (ec) {
@@ -154,10 +159,11 @@ BrowserListing scanDirectory(fs::path directory, const std::atomic<uint64_t>& se
 
 } // namespace
 
-BrowserEntry makeBrowserEntry(std::string name, bool directory) {
+BrowserEntry makeBrowserEntry(std::string name, bool directory, bool playlist) {
     BrowserEntry result;
     result.name = std::move(name);
     result.directory = directory;
+    result.playlist = playlist;
     for (char32_t cp : decodeUtf8(result.name)) {
         cp = normalizeChar(cp);
         if (cp != 0x3099 && cp != 0x309A && cp != 0xFF9E && cp != 0xFF9F)

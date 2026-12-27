@@ -82,6 +82,17 @@ void testGeometryAndGroups() {
           browserGroupJump(first, 45, -1) == 1, "skip absent tabs");
     check(browserGroupJump(first, 0, -1) == -1 &&
           browserGroupJump(first, 45, 1) == -1, "tab boundaries clamp");
+    check(browserTabLayout(0).rows == 0 && browserTabLayout(0).columns == 0,
+          "no populated groups means no tabs");
+    check(browserTabLayout(1).rows == 1 && browserTabLayout(1).columns == 1,
+          "one populated group gets one tab");
+    check(browserTabLayout(32).rows == 1 && browserTabLayout(32).columns == 32,
+          "32 populated groups stay on one readable row");
+    check(browserTabLayout(33).rows == 2 && browserTabLayout(33).columns == 17,
+          "33 populated groups split across two rows");
+    check(browserTabLayout(kBrowserGroupCount).rows == 2 &&
+          browserTabLayout(kBrowserGroupCount).columns == 23,
+          "all populated groups use the full two-row layout");
 }
 
 void testHistory(const fs::path& root) {

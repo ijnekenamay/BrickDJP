@@ -238,6 +238,11 @@ int main(int argc, char** argv) {
     if (!sessionFile.empty() && brickdjp::loadTempoRange(rangeFile, savedRange)) {
         app.tempoRangeIndex = savedRange;
     }
+    const fs::path eqFile = fs::path(sessionFile).replace_filename("eq-settings.txt");
+    if (!sessionFile.empty()) {
+        brickdjp::loadEqSettings(eqFile, app.eqSettings);
+        app.audio.setEqSettings(app.eqSettings);
+    }
     const fs::path themeFile = fs::path(sessionFile).replace_filename("theme.txt");
     int savedTheme = 0;
     if (!sessionFile.empty() && brickdjp::loadThemeIndex(themeFile, savedTheme)) {
@@ -330,6 +335,17 @@ int main(int argc, char** argv) {
                 SDL_Log("%s", themeError.c_str());
             }
             savedTheme = app.themeIndex;
+        }
+        if (app.eqDirty && SDL_GetTicks() - app.eqDirtyAtMs >= 300U &&
+            !sessionFile.empty()) {
+            std::string eqError;
+            if (brickdjp::saveEqSettings(eqFile, app.eqSettings, eqError)) {
+                app.eqDirty = false;
+            } else {
+                app.error = eqError;
+                SDL_Log("%s", eqError.c_str());
+                app.eqDirtyAtMs = SDL_GetTicks();
+            }
         }
         if (app.bpmModel.dirty && SDL_GetTicks() - app.bpmDirtyAtMs >= 500U) {
             brickdjp::flushBpm(app);
@@ -427,7 +443,17 @@ int main(int argc, char** argv) {
             SDL_Log("%s", sessionError.c_str());
         }
     }
+    if (!sessionFile.empty()) {
+        std::string saveError;
+        if (!brickdjp::saveTempoRange(rangeFile, app.tempoRangeIndex, saveError))
+            SDL_Log("%s", saveError.c_str());
+        if (!brickdjp::saveThemeIndex(themeFile, app.themeIndex, saveError))
+            SDL_Log("%s", saveError.c_str());
+        if (!brickdjp::saveEqSettings(eqFile, app.eqSettings, saveError))
+            SDL_Log("%s", saveError.c_str());
+    }
     brickdjp::flushBpm(app);
+    app.browserHistoryDirty = true;
     brickdjp::saveBrowserState(app);
     brickdjp::flushCues(app);
     brickdjp::retryCueSaves(app, SDL_GetTicks(), true);

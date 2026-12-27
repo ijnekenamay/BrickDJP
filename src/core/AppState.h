@@ -4,6 +4,7 @@
 #include "core/BpmGrid.h"
 #include "core/Browser.h"
 #include "core/CueStore.h"
+#include "core/Playlist.h"
 #include "core/WavePoint.h"
 #include "decode/DetailAnalyzer.h"
 #include "decode/DecodeThread.h"
@@ -22,6 +23,19 @@
 #include <vector>
 
 namespace brickdjp {
+
+enum class BrowserMode {
+    Files,
+    Playlists,
+    PlaylistTracks,
+    AddToPlaylist,
+};
+
+enum class SettingsPage {
+    Main,
+    Help,
+    About,
+};
 
 struct PendingCueSave {
     std::filesystem::path track;
@@ -97,6 +111,42 @@ struct AppState {
     bool bpmClearHolding = false;
     int selected = 0;
     int browseOffset = 0;
+    BrowserMode browserMode = BrowserMode::Files;
+    std::vector<Playlist> playlists;
+    int playlistSelected = 0;
+    int playlistOffset = 0;
+    Playlist currentPlaylist;
+    int playlistTrackSelected = 0;
+    int playlistTrackOffset = 0;
+    bool playlistMoveMode = false;
+    std::filesystem::path pendingAddTrack;
+    int addPlaylistSelected = 0;
+    int addPlaylistOffset = 0;
+    std::filesystem::path lastPlaylistPath;
+    EqSettings eqSettings;
+    bool eqDirty = false;
+    uint32_t eqDirtyAtMs = 0;
+    bool tunerOpen = false;
+    bool tunerReturnBrowsing = false;
+    bool tunerReturnSettings = false;
+    int tunerSelectedBand = 0;
+    TestSignalSettings testSignal;
+    bool testSignalUiActive = false;
+    uint32_t testSignalStartedAtMs = 0;
+    std::string tunerMessage;
+    HoldRepeater tunerHold;
+    int tunerHoldKind = 0;  // 0 gain, 1 frequency, 2 Q, 3 overall gain
+    bool tunerResetHolding = false;
+    uint32_t tunerResetHoldStartMs = 0;
+    bool tunerLeftTrigger = false;
+    bool tunerRightTrigger = false;
+    uint32_t tunerStickLastMs = 0;
+    bool settingsOpen = false;
+    bool settingsReturnBrowsing = false;
+    SettingsPage settingsPage = SettingsPage::Main;
+    int settingsSelected = 0;
+    bool quitHolding = false;
+    uint32_t quitHoldStartMs = 0;
     int hotCuePage = 0;
     int beatJumpIndex = 2;
     bool browsing = false;

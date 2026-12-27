@@ -25,14 +25,30 @@ inline int browserVisibleRows(int height = kBrowserHeight) {
                            kBrowserRowHeight);
 }
 
+struct BrowserTabLayout {
+    int rows = 0;
+    int columns = 0;
+};
+
+// Only populated groups get a tab. Keep them on one row while each tab can
+// stay at least 32 px wide; beyond that, two rows preserve a readable glyph
+// size instead of squeezing every label into the 64 px-high tab strip.
+inline BrowserTabLayout browserTabLayout(int populatedGroups) {
+    if (populatedGroups <= 0) return {};
+    const int rows = populatedGroups <= 32 ? 1 : 2;
+    return {rows, (populatedGroups + rows - 1) / rows};
+}
+
 struct BrowserEntry {
     std::string name;
     std::u32string key;
     uint8_t group = kBrowserGroupCount - 1;
     bool directory = false;
+    bool playlist = false;
 };
 
-BrowserEntry makeBrowserEntry(std::string name, bool directory);
+BrowserEntry makeBrowserEntry(std::string name, bool directory,
+                              bool playlist = false);
 bool browserEntryLess(const BrowserEntry& a, const BrowserEntry& b);
 
 struct BrowserListing {

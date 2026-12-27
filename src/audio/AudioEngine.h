@@ -3,6 +3,8 @@
 #include "core/AudioCommand.h"
 #include "core/SpscQueue.h"
 #include "audio/AudioRingBuffer.h"
+#include "audio/ParametricEq.h"
+#include "audio/TestSignal.h"
 #include "audio/WarmAudioCache.h"
 
 #include <SDL.h>
@@ -68,6 +70,13 @@ public:
     std::size_t readUnderrunLog(UnderrunRecord* records, std::size_t capacity,
                                 uint64_t& nextSequence) const noexcept;
     bool adaptBufferAfterUnderrun(std::string& error);
+    void setEqSettings(const EqSettings& settings) noexcept;
+    void setTestSignalSettings(const TestSignalSettings& settings) noexcept;
+    bool testSignalActive() const noexcept;
+    float testSignalRemainingSeconds() const noexcept;
+    float testSignalFrequency() const noexcept;
+    float outputPeak() const noexcept;
+    float limiterReductionDb() const noexcept;
     bool audioThreadPriorityAttempted() const noexcept;
     bool audioThreadPriorityEnabled() const noexcept;
 
@@ -76,6 +85,8 @@ private:
     static void audioCallback(void* userdata, Uint8* output, int length) noexcept;
     void render(Uint8* output, int length) noexcept;
     void smoothTransition(int16_t* output, std::size_t frames) noexcept;
+    void applyPendingOutputSettings() noexcept;
+    void processOutput(int16_t* output, std::size_t frames) noexcept;
     bool post(const AudioCommand& command) noexcept;
     const AudioBlock* currentBlock() noexcept;
     std::size_t advanceSourceFrames(std::size_t frames) noexcept;
@@ -85,6 +96,19 @@ private:
     SpscQueue<AudioCommand, 128> commands_;
     AudioRingBuffer ring_;
     WarmAudioCache warmCache_;
+    ParametricEqProcessor eq_;
+    TestSignalGenerator testSignal_;
+    EqSettings pendingEq_{};
+    TestSignalSettings pendingTest_{};
+    std::atomic<uint64_t> eqSequence_{0};
+    std::atomic<uint64_t> testSequence_{0};
+    uint64_t appliedEqSequence_ = 0;
+    uint64_t appliedTestSequence_ = 0;
+    std::atomic<bool> testActiveSnapshot_{false};
+    std::atomic<float> testRemainingSnapshot_{60.0f};
+    std::atomic<float> testFrequencySnapshot_{1000.0f};
+    std::atomic<float> outputPeakSnapshot_{0.0f};
+    std::atomic<float> limiterReductionSnapshot_{0.0f};
     std::size_t blockOffset_ = 0;
     std::size_t pendingAdvance_ = 0;
     std::size_t activeWarmSlot_ = kWarmCacheSlotCount;

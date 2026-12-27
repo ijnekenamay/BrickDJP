@@ -47,6 +47,7 @@ add_executable(brickdjp
     src/core/BpmStore.cpp
     src/core/CueStore.cpp
     src/core/Browser.cpp
+    src/core/Playlist.cpp
     src/core/TrackLoader.cpp
     src/core/MemoryBudget.cpp
     src/decode/DecodeThread.cpp
@@ -55,6 +56,7 @@ add_executable(brickdjp
     src/decode/FlacDecoder.cpp
     src/decode/Mp3Decoder.cpp
     src/decode/M4aDecoder.cpp
+    src/decode/AiffDecoder.cpp
     src/decode/WavDecoder.cpp
     src/input/Input.cpp
     src/main.cpp
@@ -110,6 +112,7 @@ if(BUILD_TESTING)
     add_executable(brickdjp_ui_capture
         tests/UiScreenshotCapture.cpp
         src/core/Browser.cpp
+        src/core/Playlist.cpp
         src/audio/AudioEngine.cpp
         src/core/MemoryBudget.cpp
         src/decode/DecodeThread.cpp
@@ -118,6 +121,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
         src/ui/Renderer.cpp
     )
@@ -141,6 +145,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_audio_test PRIVATE src third_party/dr_libs)
@@ -157,6 +162,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_memory_probe PRIVATE src third_party/dr_libs)
@@ -172,6 +178,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_audio_endurance PRIVATE src third_party/dr_libs)
@@ -185,6 +192,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_corrupt_test PRIVATE src third_party/dr_libs)
@@ -195,6 +203,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_mp3_length_test PRIVATE src third_party/dr_libs)
@@ -206,6 +215,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_abnormal_test PRIVATE src third_party/dr_libs)
@@ -216,6 +226,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/M4aDecoder.cpp
         src/decode/Mp3Decoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_m4a_test PRIVATE src third_party/dr_libs)
@@ -236,6 +247,7 @@ if(BUILD_TESTING)
     add_executable(brickdjp_load_tx_test
         tests/TrackLoadTransactionTest.cpp
         src/core/Browser.cpp
+        src/core/Playlist.cpp
         src/input/Input.cpp
         src/core/SessionPersistence.cpp
         src/audio/AudioEngine.cpp
@@ -249,6 +261,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_load_tx_test PRIVATE src third_party/dr_libs)
@@ -263,6 +276,29 @@ if(BUILD_TESTING)
         ENVIRONMENT "SDL_AUDIODRIVER=dummy"
         FIXTURES_REQUIRED m4a_fixtures
     )
+    add_executable(brickdjp_eq_test tests/ParametricEqTest.cpp)
+    target_include_directories(brickdjp_eq_test PRIVATE src)
+    target_compile_options(brickdjp_eq_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME brickdjp_eq COMMAND brickdjp_eq_test)
+    add_executable(brickdjp_aiff_test
+        tests/AiffDecoderTest.cpp
+        src/decode/AiffDecoder.cpp
+        src/decode/DecoderFactory.cpp
+        src/decode/FlacDecoder.cpp
+        src/decode/Mp3Decoder.cpp
+        src/decode/M4aDecoder.cpp
+        src/decode/WavDecoder.cpp
+    )
+    target_include_directories(brickdjp_aiff_test PRIVATE src third_party/dr_libs)
+    target_compile_options(brickdjp_aiff_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME brickdjp_aiff COMMAND brickdjp_aiff_test)
+    add_executable(brickdjp_playlist_test
+        tests/PlaylistTest.cpp
+        src/core/Playlist.cpp
+    )
+    target_include_directories(brickdjp_playlist_test PRIVATE src)
+    target_compile_options(brickdjp_playlist_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME brickdjp_playlist COMMAND brickdjp_playlist_test)
     add_executable(brickdjp_theme_test tests/ThemeTest.cpp)
     target_include_directories(brickdjp_theme_test PRIVATE src)
     add_test(NAME brickdjp_themes COMMAND brickdjp_theme_test)
@@ -273,6 +309,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_detail_test PRIVATE src third_party/dr_libs)
@@ -284,6 +321,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_detail_probe PRIVATE src third_party/dr_libs)
@@ -297,6 +335,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_bpm_test PRIVATE src third_party/dr_libs)
@@ -310,6 +349,7 @@ if(BUILD_TESTING)
         src/decode/FlacDecoder.cpp
         src/decode/Mp3Decoder.cpp
         src/decode/M4aDecoder.cpp
+        src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
     )
     target_include_directories(brickdjp_deck_feature_test PRIVATE src third_party/dr_libs)

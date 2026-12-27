@@ -59,7 +59,19 @@ Package the ARM binary with the appropriate PortMaster launcher for device use.
 
 ## First milestone
 
-- Browse folders and load WAV, MP3, FLAC, M4A, and AAC files from the selected music directory.
+- Browse folders and load WAV, AIFF, MP3, FLAC, M4A, and AAC files from the selected music directory.
+- M3U/M3U8 playlists: browse, create, add tracks, remove tracks, and reorder
+  them on the device. Playlists are stored as UTF-8 `.m3u8` files with
+  relative paths under `music/playlists/`; playlist files in music folders can
+  also be opened directly.
+- A Settings page (Function + Start) holds Playlists, Club Sound Tuner,
+  Theme, Tempo Range, Quantize, Master Tempo, help, about, and a
+  hold-to-quit action, keeping the deck screen focused on performance.
+- Club Sound Tuner (Function + A): a resident 5-band parametric EQ
+  (FLAT / CLUB MILD / DONSHARI / USER presets, bypass, output gain, soft
+  limiter) with pink/white noise, sine sweep, and spot-sine reference
+  signals. Test signals start only while the track is stopped, are level
+  capped, and auto-stop after 60 seconds.
 - WAV decoding uses the vendored, pinned dr_wav revision in `third_party/dr_libs`.
 - MP3 and FLAC use the pinned dr_mp3 and dr_flac decoders from `third_party/dr_libs`.
 - Decode runs on a worker thread and feeds a 30-second, preallocated audio ring buffer.
@@ -150,9 +162,13 @@ Third-party component and license references are listed in
 | , / . | Beat-grid phase -1 / +1 ms (Shift: 10 ms) |
 | Delete (hold 1 s) | Clear BPM |
 | Tab | Browse / player |
+| F2 | Settings |
+| P in browser | Files / Playlists |
+| X in browser | Add track / create playlist / remove playlist track |
+| Y in playlist | Move track mode |
 | Up / Down in browser | Select track |
 | Enter | Open folder |
-| L | Load selected WAV / MP3 / FLAC / M4A / AAC |
+| L | Load selected WAV / AIFF / MP3 / FLAC / M4A / AAC |
 | Left / Right | Beat jump |
 | [ / ] / Backspace | Set loop in / out / exit loop |
 | Escape | Quit |
@@ -160,11 +176,16 @@ Third-party component and license references are listed in
 SDL game-controller input is also enabled. The following table is generated from
 `src/input/input_map.h` by `brickdjp_input_map_doc --write README.md`.
 
-The browser scans folders on a worker thread. L2/R2 jump to the first item of
+The browser scans folders on a worker thread. Only populated index tabs are
+shown, spread across the available width. L2/R2 jump to the first item of
 the previous/next populated tab, without wrapping; L1/R1 move one page.
 Folders remain before tracks. Folder selections and scroll positions are saved
 by name and restored after restart. Long selected names scroll; other names are
-clipped on the right.
+clipped on the right. Select switches between Files and Playlists. In Files, X
+adds the selected track to a chosen playlist (or a new one). In a playlist, X
+removes the selected track and Y toggles move mode for reordering with Up/Down.
+Missing playlist tracks stay listed and are marked MISSING. Playlist edits are
+saved immediately by atomic replacement.
 
 <!-- input-map:start -->
 
@@ -172,8 +193,8 @@ clipped on the right.
 |---|---|---|
 | A | Play / pause | Open folder / load track |
 | B | Cue / hold to preview | Parent folder / close |
-| X | Tap BPM | - |
-| Y | Toggle Quantize | - |
+| X | Tap BPM | Add / create / remove |
+| Y | Toggle Quantize | Move playlist track |
 | D-pad Up | Tempo + | Scroll up |
 | D-pad Down | Tempo - | Scroll down |
 | D-pad Left | Beat jump backward | - |
@@ -191,7 +212,7 @@ clipped on the right.
 | Right stick Left | Select fewer beats | - |
 | Right stick Right | Select more beats | - |
 | R3 | Hot Cue page A-D / E-H | - |
-| Select | Cycle tempo range | - |
+| Select | Cycle tempo range | Files / Playlists |
 | Start | Open browser | Close browser |
 | Function + Up | Fine tempo +0.02% | - |
 | Function + Down | Fine tempo -0.02% | - |
@@ -206,8 +227,8 @@ clipped on the right.
 | Function + L2 + X | Delete Hot Cue C / G | - |
 | Function + L2 + Y | Delete Hot Cue D / H | - |
 | Function + B (hold 1 s) | Clear BPM | - |
-| Function + Start | Next theme | Next theme |
-| Function + Select | Previous theme | Previous theme |
+| Function + A | Club Sound Tuner | Club Sound Tuner |
+| Function + Start | Settings | Settings |
 | Start + Select (hold 1.5 s) | Quit | Quit |
 
 <!-- input-map:end -->
@@ -246,4 +267,6 @@ D-pad hold: one step on press; repeat starts after 400 ms (10/s); from 1.2 s
 for 300 ms. The A/B mapping, tempo direction and Function button are single
 constants in `src/input/InputRepeat.h` (`kSwapAB`, `kDpadUpRaisesTempo`) and
 `src/input/Input.cpp` (`kFunctionButton`).
-Hold controller Start + Select for 1.5 seconds to quit.
+Function + Start opens Settings; Quit there requires holding A for one second
+and saves session, cues, browser position, theme, and tempo range before exit.
+Holding controller Start + Select for 1.5 seconds also quits.

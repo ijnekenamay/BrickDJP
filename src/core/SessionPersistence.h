@@ -1,5 +1,7 @@
 #pragma once
 
+#include "audio/ParametricEq.h"
+
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -33,5 +35,8 @@ bool loadTempoRange(const std::filesystem::path& path, int& index);
 bool saveTempoRange(const std::filesystem::path& path, int index, std::string& error);
 bool loadThemeIndex(const std::filesystem::path& path, int& index);
 bool saveThemeIndex(const std::filesystem::path& path, int index, std::string& error);
+bool loadEqSettings(const std::filesystem::path& path, EqSettings& settings);
+bool saveEqSettings(const std::filesystem::path& path, const EqSettings& settings,
+                    std::string& error);
 
 } // namespace brickdjp

@@ -317,6 +317,66 @@ bool AudioEngine::audioThreadPriorityEnabled() const noexcept {
     return audioThreadPriorityEnabled_.load(std::memory_order_acquire);
 }
 
+void AudioEngine::setEqSettings(const EqSettings& settings) noexcept {
+    eqSequence_.fetch_add(1, std::memory_order_acq_rel);  // odd: writing
+    pendingEq_ = settings;
+    eqSequence_.fetch_add(1, std::memory_order_release);  // even: ready
+}
+
+void AudioEngine::setTestSignalSettings(
+    const TestSignalSettings& settings) noexcept {
+    testSequence_.fetch_add(1, std::memory_order_acq_rel);
+    pendingTest_ = settings;
+    testSequence_.fetch_add(1, std::memory_order_release);
+}
+
+bool AudioEngine::testSignalActive() const noexcept {
+    return testActiveSnapshot_.load(std::memory_order_relaxed);
+}
+float AudioEngine::testSignalRemainingSeconds() const noexcept {
+    return testRemainingSnapshot_.load(std::memory_order_relaxed);
+}
+float AudioEngine::testSignalFrequency() const noexcept {
+    return testFrequencySnapshot_.load(std::memory_order_relaxed);
+}
+float AudioEngine::outputPeak() const noexcept {
+    return outputPeakSnapshot_.load(std::memory_order_relaxed);
+}
+float AudioEngine::limiterReductionDb() const noexcept {
+    return limiterReductionSnapshot_.load(std::memory_order_relaxed);
+}
+
+void AudioEngine::applyPendingOutputSettings() noexcept {
+    uint64_t sequence = eqSequence_.load(std::memory_order_acquire);
+    if (sequence != appliedEqSequence_ && (sequence & 1U) == 0) {
+        EqSettings settings = pendingEq_;
+        if (eqSequence_.load(std::memory_order_acquire) == sequence) {
+            eq_.setSettings(settings);
+            appliedEqSequence_ = sequence;
+        }
+    }
+    sequence = testSequence_.load(std::memory_order_acquire);
+    if (sequence != appliedTestSequence_ && (sequence & 1U) == 0) {
+        TestSignalSettings settings = pendingTest_;
+        if (testSequence_.load(std::memory_order_acquire) == sequence) {
+            testSignal_.setSettings(settings);
+            appliedTestSequence_ = sequence;
+        }
+    }
+}
+
+void AudioEngine::processOutput(int16_t* output, std::size_t frames) noexcept {
+    eq_.process(output, frames);
+    outputPeakSnapshot_.store(eq_.peak(), std::memory_order_relaxed);
+    limiterReductionSnapshot_.store(eq_.limiterReductionDb(),
+                                    std::memory_order_relaxed);
+    testActiveSnapshot_.store(testSignal_.active(), std::memory_order_relaxed);
+    testRemainingSnapshot_.store(testSignal_.remainingSeconds(),
+                                 std::memory_order_relaxed);
+    testFrequencySnapshot_.store(testSignal_.currentFrequency(),
+                                 std::memory_order_relaxed);
+}
+
 bool AudioEngine::post(const AudioCommand& command) noexcept {
     return commands_.tryPush(command);
 }
@@ -410,6 +470,7 @@ void AudioEngine::smoothTransition(int16_t* output, std::size_t frames) noexcept
 
 void AudioEngine::render(Uint8* output, int length) noexcept {
     std::memset(output, 0, static_cast<std::size_t>(length));
+    applyPendingOutputSettings();
 
     const auto synchronizeGeneration = [this] {
         const uint64_t requestedGeneration = generation_.load(std::memory_order_acquire);
@@ -531,8 +592,12 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
     }
 
     if (!playing_) {
-        smoothTransition(reinterpret_cast<int16_t*>(output),
-                         static_cast<std::size_t>(length / kBytesPerFrame));
+        auto* out = reinterpret_cast<int16_t*>(output);
+        const std::size_t frames =
+            static_cast<std::size_t>(length / kBytesPerFrame);
+        testSignal_.render(out, frames);
+        smoothTransition(out, frames);
+        processOutput(out, frames);
         playingRequested_.store(false, std::memory_order_relaxed);
         return;
     }
@@ -682,6 +747,7 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
     }
     awaitingAudio_ = produced < outputFrames && !streamEnded(renderGeneration_);
     smoothTransition(out, outputFrames);
+    processOutput(out, outputFrames);
     if (!playing_) {
         playingRequested_.store(false, std::memory_order_relaxed);
         return;

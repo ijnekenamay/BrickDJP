@@ -15,7 +15,7 @@ enum class InputAction : uint8_t {
     LoopDouble, LoopHalf, JumpLess, JumpMore, Page, Range, Browse,
     FineUp, FineDown, GridLeft, GridRight, BpmDown, BpmUp,
     BpmDouble, BpmHalf, DeleteA, DeleteB, DeleteC, DeleteD,
-    ClearBpm, ThemeNext, ThemePrevious, Exit, None
+    ClearBpm, Settings, Tuner, Exit, None
 };
 enum InputModifier : uint8_t {
     NoModifier = 0, FunctionModifier = 1, L2Modifier = 2, SelectModifier = 4
@@ -33,8 +33,8 @@ struct InputBinding {
 inline constexpr InputBinding kInputMap[] = {
     {0, InputButton::A, InputAction::Play, "A", "Play / pause", "Open folder / load track"},
     {0, InputButton::B, InputAction::Cue, "B", "Cue / hold to preview", "Parent folder / close"},
-    {0, InputButton::X, InputAction::Tap, "X", "Tap BPM", "-"},
-    {0, InputButton::Y, InputAction::Quantize, "Y", "Toggle Quantize", "-"},
+    {0, InputButton::X, InputAction::Tap, "X", "Tap BPM", "Add / create / remove"},
+    {0, InputButton::Y, InputAction::Quantize, "Y", "Toggle Quantize", "Move playlist track"},
     {0, InputButton::Up, InputAction::TempoUp, "D-pad Up", "Tempo +", "Scroll up"},
     {0, InputButton::Down, InputAction::TempoDown, "D-pad Down", "Tempo -", "Scroll down"},
     {0, InputButton::Left, InputAction::JumpLeft, "D-pad Left", "Beat jump backward", "-"},
@@ -52,7 +52,7 @@ inline constexpr InputBinding kInputMap[] = {
     {0, InputButton::StickLeft, InputAction::JumpLess, "Right stick Left", "Select fewer beats", "-"},
     {0, InputButton::StickRight, InputAction::JumpMore, "Right stick Right", "Select more beats", "-"},
     {0, InputButton::R3, InputAction::Page, "R3", "Hot Cue page A-D / E-H", "-"},
-    {0, InputButton::Select, InputAction::Range, "Select", "Cycle tempo range", "-"},
+    {0, InputButton::Select, InputAction::Range, "Select", "Cycle tempo range", "Files / Playlists"},
     {0, InputButton::Start, InputAction::Browse, "Start", "Open browser", "Close browser"},
     {FunctionModifier, InputButton::Up, InputAction::FineUp, "Function + Up", "Fine tempo +0.02%", "-"},
     {FunctionModifier, InputButton::Down, InputAction::FineDown, "Function + Down", "Fine tempo -0.02%", "-"},
@@ -67,8 +67,8 @@ inline constexpr InputBinding kInputMap[] = {
     {FunctionModifier | L2Modifier, InputButton::X, InputAction::DeleteC, "Function + L2 + X", "Delete Hot Cue C / G", "-"},
     {FunctionModifier | L2Modifier, InputButton::Y, InputAction::DeleteD, "Function + L2 + Y", "Delete Hot Cue D / H", "-"},
     {FunctionModifier, InputButton::B, InputAction::ClearBpm, "Function + B (hold 1 s)", "Clear BPM", "-"},
-    {FunctionModifier, InputButton::Start, InputAction::ThemeNext, "Function + Start", "Next theme", "Next theme"},
-    {FunctionModifier, InputButton::Select, InputAction::ThemePrevious, "Function + Select", "Previous theme", "Previous theme"},
+    {FunctionModifier, InputButton::A, InputAction::Tuner, "Function + A", "Club Sound Tuner", "Club Sound Tuner"},
+    {FunctionModifier, InputButton::Start, InputAction::Settings, "Function + Start", "Settings", "Settings"},
     {SelectModifier, InputButton::Start, InputAction::Exit, "Start + Select (hold 1.5 s)", "Quit", "Quit"},
 };
 

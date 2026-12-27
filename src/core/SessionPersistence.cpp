@@ -261,4 +261,76 @@ bool saveThemeIndex(const std::filesystem::path& path, int index, std::string& e
                          "THEME INVALID", "THEME WRITE FAILED", error);
 }
 
+bool loadEqSettings(const std::filesystem::path& path, EqSettings& settings) {
+    std::ifstream file(path, std::ios::binary);
+    file.imbue(std::locale::classic());
+    if (!file) return false;
+    std::string magic;
+    unsigned int version = 0;
+    int preset = 0;
+    int bypass = 0;
+    EqSettings loaded;
+    file >> magic >> version >> preset >> bypass >> loaded.userOverallGainDb;
+    for (EqBand& band : loaded.userBands)
+        file >> band.frequency >> band.gainDb >> band.q;
+    file >> std::ws;
+    if (!file || !file.eof() || magic != "BRICKDJP_EQ" || version != 1 ||
+        preset < 0 || preset > 3 || bypass < 0 || bypass > 1) {
+        return false;
+    }
+    loaded.preset = static_cast<EqPreset>(preset);
+    loaded.bypass = bypass != 0;
+    sanitizeEqSettings(loaded);
+    settings = loaded;
+    return true;
+}
+
+bool saveEqSettings(const std::filesystem::path& path,
+                    const EqSettings& settings, std::string& error) {
+    error.clear();
+    EqSettings sanitized = settings;
+    sanitizeEqSettings(sanitized);
+    const std::filesystem::path parent = path.parent_path();
+    if (!parent.empty()) {
+        std::error_code directoryError;
+        std::filesystem::create_directories(parent, directoryError);
+        if (directoryError) {
+            error = "EQ DIRECTORY CREATE FAILED: " + directoryError.message();
+            return false;
+        }
+    }
+    std::filesystem::path temporary = path;
+    temporary += ".tmp";
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        file.imbue(std::locale::classic());
+        if (!file) {
+            error = "EQ TEMP FILE OPEN FAILED";
+            return false;
+        }
+        file << "BRICKDJP_EQ 1\n"
+             << static_cast<int>(sanitized.preset) << ' '
+             << (sanitized.bypass ? 1 : 0) << ' '
+             << std::setprecision(9) << sanitized.userOverallGainDb << '\n';
+        for (const EqBand& band : sanitized.userBands) {
+            file << band.frequency << ' ' << band.gainDb << ' ' << band.q
+                 << '\n';
+        }
+        file.flush();
+        if (!file) {
+            error = "EQ WRITE FAILED";
+            file.close();
+            std::error_code cleanupError;
+            std::filesystem::remove(temporary, cleanupError);
+            return false;
+        }
+    }
+    if (!replaceFile(temporary, path, error)) {
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+        return false;
+    }
+    return true;
+}
+
 } // namespace brickdjp

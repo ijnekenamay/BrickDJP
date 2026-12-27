@@ -3,6 +3,8 @@
 #include <SDL.h>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 
 using namespace brickdjp;
 namespace {
@@ -152,6 +154,108 @@ int main() {
         axis(app, SDL_CONTROLLER_AXIS_RIGHTX, 20000, 5000);
         check(app.beatJumpIndex == 3, "right stick selects eight beats");
         axis(app, SDL_CONTROLLER_AXIS_RIGHTX, 0, 5010);
+
+        // Playlist editing and Settings page.
+        const std::filesystem::path root =
+            std::filesystem::temp_directory_path() / "brickdjp-input-playlist-test";
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+        std::filesystem::create_directories(root);
+        std::ofstream(root / "A.mp3") << "x";
+        std::ofstream(root / "B.mp3") << "x";
+        app.musicRoot = root;
+        app.directory = root;
+        app.entries = {makeBrowserEntry("A.mp3", false),
+                       makeBrowserEntry("B.mp3", false)};
+        app.selected = 0;
+        app.browsing = true;
+        app.browserMode = BrowserMode::Files;
+        button(app, printedX, true, 6000);
+        button(app, printedX, false, 6001);
+        check(app.browserMode == BrowserMode::AddToPlaylist,
+              "X opens add-to-playlist picker");
+        button(app, printedA, true, 6002);
+        button(app, printedA, false, 6003);
+        check(app.browserMode == BrowserMode::Files &&
+              app.currentPlaylist.entries.size() == 1,
+              "new playlist receives track");
+        app.selected = 1;
+        button(app, printedX, true, 6004);
+        button(app, printedX, false, 6005);
+        check(app.addPlaylistSelected == 1,
+              "last playlist preselected in picker");
+        button(app, printedA, true, 6006);
+        button(app, printedA, false, 6007);
+        check(app.currentPlaylist.entries.size() == 2,
+              "second track added to playlist");
+        button(app, SDL_CONTROLLER_BUTTON_BACK, true, 6008);
+        button(app, SDL_CONTROLLER_BUTTON_BACK, false, 6009);
+        check(app.browserMode == BrowserMode::Playlists,
+              "Select opens playlists");
+        button(app, printedA, true, 6010);
+        button(app, printedA, false, 6011);
+        check(app.browserMode == BrowserMode::PlaylistTracks,
+              "playlist opens");
+        button(app, printedY, true, 6012);
+        button(app, printedY, false, 6013);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true, 6014);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false, 6015);
+        check(app.currentPlaylist.entries[0].path.filename() == "B.mp3",
+              "move mode reorders playlist");
+        button(app, printedY, true, 6016);
+        button(app, printedY, false, 6017);
+        button(app, printedX, true, 6018);
+        button(app, printedX, false, 6019);
+        check(app.currentPlaylist.entries.size() == 1,
+              "X removes playlist track");
+
+        button(app, SDL_CONTROLLER_BUTTON_GUIDE, true, 7000);
+        button(app, SDL_CONTROLLER_BUTTON_START, true, 7001);
+        button(app, SDL_CONTROLLER_BUTTON_START, false, 7002);
+        button(app, SDL_CONTROLLER_BUTTON_GUIDE, false, 7003);
+        check(app.settingsOpen, "Function+Start opens Settings");
+        const int theme = app.themeIndex;
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true, 7004);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false, 7005);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true, 7006);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false, 7007);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true, 7008);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, false, 7009);
+        check(app.themeIndex != theme, "Settings changes theme");
+
+        app.settingsSelected = 1;
+        button(app, printedA, true, 7100);
+        button(app, printedA, false, 7101);
+        check(app.tunerOpen && !app.settingsOpen,
+              "Settings opens Club Sound Tuner");
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_UP, true, 7102);
+        button(app, SDL_CONTROLLER_BUTTON_DPAD_UP, false, 7103);
+        check(app.eqSettings.preset == EqPreset::User &&
+              app.eqSettings.userBands[0].gainDb == 0.5f,
+              "tuner gain edit moves to USER");
+        button(app, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, true, 7104);
+        button(app, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, false, 7105);
+        check(app.tunerSelectedBand == 1, "R1 selects next EQ band");
+        axis(app, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 20000, 7106);
+        axis(app, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0, 7107);
+        check(app.eqSettings.preset == EqPreset::Flat,
+              "R2 cycles EQ preset");
+        button(app, printedA, true, 7108);
+        button(app, printedA, false, 7109);
+        check(app.testSignalUiActive, "A starts test signal while stopped");
+        button(app, printedB, true, 7110);
+        button(app, printedB, false, 7111);
+        check(!app.tunerOpen && app.settingsOpen && !app.testSignalUiActive,
+              "B closes tuner, stops test, returns to Settings");
+
+        app.settingsSelected = 8;
+        button(app, printedA, true, 8000);
+        updateInputRepeat(app, 8999);
+        check(app.running, "Quit does not fire before one second");
+        updateInputRepeat(app, 9000);
+        check(!app.running, "Quit fires after holding A for one second");
+        app.running = true;
+        std::filesystem::remove_all(root, ec);
         app.audio.close();
     }
     SDL_Quit();

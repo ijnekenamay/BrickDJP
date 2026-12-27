@@ -25,7 +25,8 @@ bool isAudioFile(const std::filesystem::path& path) {
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension == ".wav" || extension == ".mp3" || extension == ".flac" ||
-           extension == ".m4a" || extension == ".aac";
+           extension == ".m4a" || extension == ".aac" ||
+           extension == ".aif" || extension == ".aiff";
 }
 
 } // namespace
