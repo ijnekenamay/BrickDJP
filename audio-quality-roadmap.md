@@ -143,6 +143,11 @@ The main quality step toward elastique / Pitch 'n Time territory.
 - Optional 24-bit output path when the DAC supports it, keeping
   TPDF dither matched to the actual output depth.
 - DAC Keep Alive levels re-verified against the final chain.
+- Done 2026-12-28: 4x inter-sample true-peak detection with
+  stereo-linked gain reduction to -1 dBTP ceiling (tanh safety kept);
+  S32/24-bit output negotiated when the DAC supports it natively
+  (log line shows format), 24-bit TPDF dither, keep-alive scaled.
+  DAC Keep Alive LOW confirmed good on hardware 2026-12-28.
 
 ## Listening test protocol (every phase)
 

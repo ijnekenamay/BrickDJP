@@ -95,6 +95,11 @@ private:
     void smoothTransition(int16_t* output, std::size_t frames) noexcept;
     void applyPendingOutputSettings() noexcept;
     void processOutput(int16_t* output, std::size_t frames) noexcept;
+    void processOutput32(const int16_t* input, int32_t* output,
+                         std::size_t frames) noexcept;
+    void finishOutput() noexcept;
+    bool output32_ = false;
+    std::array<int16_t, 4096 * 2> scratch16_{};
     bool post(const AudioCommand& command) noexcept;
     const AudioBlock* currentBlock() noexcept;
     std::size_t advanceSourceFrames(std::size_t frames) noexcept;

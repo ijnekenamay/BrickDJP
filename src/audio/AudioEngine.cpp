@@ -28,20 +28,33 @@ bool AudioEngine::open(std::string& error) {
     audioThreadPriorityEnabled_.store(false, std::memory_order_relaxed);
     SDL_AudioSpec desired{};
     desired.freq = kAudioRate;
-    desired.format = AUDIO_S16SYS;
+    // Prefer 24-bit-in-32 output when the DAC supports it natively;
+    // SDL reports the real format when format change is allowed.
+    desired.format = AUDIO_S32SYS;
     desired.channels = kChannels;
     requestedSamples_ = 256;
     desired.samples = requestedSamples_;
     desired.callback = &AudioEngine::audioCallback;
     desired.userdata = this;
     SDL_AudioSpec obtained{};
-    device_ = SDL_OpenAudioDevice(nullptr, 0, &desired, &obtained, 0);
+    device_ = SDL_OpenAudioDevice(nullptr, 0, &desired, &obtained,
+                                  SDL_AUDIO_ALLOW_FORMAT_CHANGE);
+    if (device_ && obtained.format != AUDIO_S32SYS) {
+        SDL_CloseAudioDevice(device_);
+        device_ = 0;
+    }
+    output32_ = device_ != 0;
+    if (!device_) {
+        desired.format = AUDIO_S16SYS;
+        device_ = SDL_OpenAudioDevice(nullptr, 0, &desired, &obtained, 0);
+    }
     if (!device_) {
         error = std::string("AUDIO INIT FAILED: ") + SDL_GetError();
         return false;
     }
-    SDL_Log("AUDIO: freq=%d channels=%d samples=%u (%.1f ms buffer)",
+    SDL_Log("AUDIO: freq=%d channels=%d samples=%u format=%s (%.1f ms buffer)",
             obtained.freq, obtained.channels, obtained.samples,
+            output32_ ? "S32(24bit)" : "S16",
             1000.0 * obtained.samples / std::max(1, obtained.freq));
     SDL_PauseAudioDevice(device_, 0);
     return true;
@@ -316,7 +329,7 @@ bool AudioEngine::adaptBufferAfterUnderrun(std::string& error) {
 
     SDL_AudioSpec desired{};
     desired.freq = kAudioRate;
-    desired.format = AUDIO_S16SYS;
+    desired.format = output32_ ? AUDIO_S32SYS : AUDIO_S16SYS;
     desired.channels = kChannels;
     desired.samples = 512;
     desired.callback = &AudioEngine::audioCallback;
@@ -405,6 +418,40 @@ void AudioEngine::applyPendingOutputSettings() noexcept {
     }
 }
 
+void AudioEngine::finishOutput() noexcept {
+    outputPeakSnapshot_.store(eq_.peak(), std::memory_order_relaxed);
+    limiterReductionSnapshot_.store(eq_.limiterReductionDb(),
+                                    std::memory_order_relaxed);
+    testActiveSnapshot_.store(testSignal_.active(), std::memory_order_relaxed);
+    testRemainingSnapshot_.store(testSignal_.remainingSeconds(),
+                                 std::memory_order_relaxed);
+    testFrequencySnapshot_.store(testSignal_.currentFrequency(),
+                                 std::memory_order_relaxed);
+}
+
+void AudioEngine::processOutput32(const int16_t* input, int32_t* output,
+                                  std::size_t frames) noexcept {
+    eq_.processTo32(input, output, frames);
+    const int keepAliveLevel = dacKeepAlive_.load(std::memory_order_relaxed);
+    if (keepAliveLevel > 0) {
+        for (std::size_t i = 0; i < frames * kChannels; ++i) {
+            uint32_t state = keepAliveNoiseState_;
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            keepAliveNoiseState_ = state;
+            const int noise16 = keepAliveLevel == 1
+                ? static_cast<int>((state >> 16) & 0x03U) - 2
+                : static_cast<int>((state >> 16) & 0x0fU) - 8;
+            const int64_t mixed = static_cast<int64_t>(output[i]) +
+                                  static_cast<int64_t>(noise16) * 256;
+            output[i] = static_cast<int32_t>(
+                std::clamp<int64_t>(mixed, -8388608, 8388607));
+        }
+    }
+    finishOutput();
+}
+
 void AudioEngine::processOutput(int16_t* output, std::size_t frames) noexcept {
     eq_.process(output, frames);
     const int keepAliveLevel = dacKeepAlive_.load(std::memory_order_relaxed);
@@ -429,14 +476,7 @@ void AudioEngine::processOutput(int16_t* output, std::size_t frames) noexcept {
                 std::clamp(mixed, -32768, 32767));
         }
     }
-    outputPeakSnapshot_.store(eq_.peak(), std::memory_order_relaxed);
-    limiterReductionSnapshot_.store(eq_.limiterReductionDb(),
-                                    std::memory_order_relaxed);
-    testActiveSnapshot_.store(testSignal_.active(), std::memory_order_relaxed);
-    testRemainingSnapshot_.store(testSignal_.remainingSeconds(),
-                                 std::memory_order_relaxed);
-    testFrequencySnapshot_.store(testSignal_.currentFrequency(),
-                                 std::memory_order_relaxed);
+    finishOutput();
 }
 
 bool AudioEngine::post(const AudioCommand& command) noexcept {
@@ -668,18 +708,25 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
     }
 
     if (!playing_) {
-        auto* out = reinterpret_cast<int16_t*>(output);
-        const std::size_t frames =
-            static_cast<std::size_t>(length / kBytesPerFrame);
+        const std::size_t frames = static_cast<std::size_t>(
+            length / (output32_ ? kChannels * 4 : kBytesPerFrame));
+        int16_t* out = output32_ ? scratch16_.data()
+                                 : reinterpret_cast<int16_t*>(output);
         testSignal_.render(out, frames);
         smoothTransition(out, frames);
-        processOutput(out, frames);
+        if (output32_)
+            processOutput32(out, reinterpret_cast<int32_t*>(output), frames);
+        else
+            processOutput(out, frames);
         playingRequested_.store(false, std::memory_order_relaxed);
         return;
     }
 
-    auto* out = reinterpret_cast<int16_t*>(output);
-    const std::size_t outputFrames = static_cast<std::size_t>(length / kBytesPerFrame);
+    const std::size_t outputFrames = static_cast<std::size_t>(
+        length / (output32_ ? kChannels * 4 : kBytesPerFrame));
+    int16_t* out = output32_ ? scratch16_.data()
+                             : reinterpret_cast<int16_t*>(output);
+    if (output32_) std::memset(out, 0, outputFrames * kBytesPerFrame);
     std::size_t produced = 0;
     const uint64_t totalFrames = framesSnapshot_.load(std::memory_order_relaxed);
     const bool loopEnabled = loopActiveRequested_.load(std::memory_order_relaxed);
@@ -841,7 +888,11 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
     }
     awaitingAudio_ = produced < outputFrames && !streamEnded(renderGeneration_);
     smoothTransition(out, outputFrames);
-    processOutput(out, outputFrames);
+    if (output32_)
+        processOutput32(out, reinterpret_cast<int32_t*>(output),
+                        outputFrames);
+    else
+        processOutput(out, outputFrames);
     if (!playing_) {
         playingRequested_.store(false, std::memory_order_relaxed);
         return;

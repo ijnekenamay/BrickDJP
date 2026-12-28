@@ -203,7 +203,20 @@ public:
 
     // Processes interleaved stereo int16 in place. No allocation or locking.
     void process(int16_t* samples, std::size_t frames) noexcept {
-        if (!samples) return;
+        processImpl(samples, samples, frames, 32767.0f);
+    }
+    // 24-bit output path: int16 in, int32 out (24-bit in 32-bit container),
+    // TPDF dither matched to 24-bit quantization.
+    void processTo32(const int16_t* input, int32_t* output,
+                     std::size_t frames) noexcept {
+        processImpl(input, output, frames, 8388607.0f);
+    }
+
+private:
+    template <typename Out>
+    void processImpl(const int16_t* samples, Out* output,
+                     std::size_t frames, float outScale) noexcept {
+        if (!samples || !output) return;
         float blockPeak = 0.0f;
         float blockReduction = 0.0f;
         constexpr float kSmooth = 0.00104f;  // about 20 ms at 48 kHz
@@ -234,7 +247,31 @@ public:
                     value = state.y1;
                 }
                 value *= currentGain_;
-                const float limited = softLimit(value);
+                // True-peak detection: 4x Catmull-Rom inter-sample estimate
+                // between the previous and current sample, stereo-linked
+                // gain reduction toward the -1 dBTP ceiling.
+                float tp = std::abs(value);
+                {
+                    const float p0 = tpHistory_[channel][0];
+                    const float p1 = tpHistory_[channel][1];
+                    for (float t : {0.25f, 0.5f, 0.75f}) {
+                        const float interp = 0.5f *
+                            ((2.0f * p1) + (-p0 + value) * t +
+                             (2.0f * p0 - 5.0f * p1 + 4.0f * value) * t * t +
+                             (-p0 + 3.0f * p1 - 3.0f * value) * t * t * t);
+                        tp = std::max(tp, std::abs(interp));
+                    }
+                    tpHistory_[channel][0] = p1;
+                    tpHistory_[channel][1] = value;
+                }
+                constexpr float kCeiling = 0.89125094f;  // -1 dBTP
+                const float targetGain =
+                    tp > kCeiling ? kCeiling / tp : 1.0f;
+                if (targetGain < tpGain_)
+                    tpGain_ = targetGain;  // instant attack
+                else
+                    tpGain_ += (targetGain - tpGain_) * 0.0005f;  // release
+                const float limited = softLimit(value * tpGain_);
                 blockReduction = std::max(
                     blockReduction,
                     std::abs(value) > 1e-9f
@@ -247,11 +284,11 @@ public:
                 // the keep-alive noise floor remain predictable.
                 float dither = 0.0f;
                 if (limited != 0.0f) {
-                    dither = (nextRandom() + nextRandom() - 1.0f) / 32767.0f;
+                    dither = (nextRandom() + nextRandom() - 1.0f) / outScale;
                 }
-                samples[frame * 2 + channel] = static_cast<int16_t>(
-                    std::clamp(std::round((limited + dither) * 32767.0f),
-                               -32768.0f, 32767.0f));
+                output[frame * 2 + channel] = static_cast<Out>(
+                    std::clamp(std::round((limited + dither) * outScale),
+                               -outScale - 1.0f, outScale));
             }
         }
         peak_ = std::max(blockPeak, peak_ * 0.92f);
@@ -259,6 +296,7 @@ public:
             std::max(blockReduction, limiterReductionDb_ * 0.92f);
     }
 
+public:
     float peak() const noexcept { return peak_; }
     float limiterReductionDb() const noexcept {
         return limiterReductionDb_;
@@ -298,6 +336,8 @@ private:
     }
 
     uint32_t ditherState_ = 0x2545f491U;
+    float tpHistory_[2][2] = {};
+    float tpGain_ = 1.0f;
     float peak_ = 0.0f;
     float limiterReductionDb_ = 0.0f;
 };
