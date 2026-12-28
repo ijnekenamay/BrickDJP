@@ -1537,7 +1537,8 @@ void drawFilesBrowser(AppState& app) {
         if (index >= static_cast<int>(app.entries.size())) break;
         const auto& entry = app.entries[static_cast<std::size_t>(index)];
         const bool folderEntry = entry.directory;
-        const int y = kBrowserHeaderHeight + row * kBrowserRowHeight;
+        const int y = kBrowserHeaderHeight + kBrowserTabHeight +
+                      row * kBrowserRowHeight;
         const bool selected = index == app.selected;
         if (selected) {
             drawButtonBase(renderer, 12, y, 988, 74,
@@ -1551,7 +1552,7 @@ void drawFilesBrowser(AppState& app) {
         drawBrowserName(app, SDL_Rect{108, y, 700, 74}, entry.name, color, selected);
         const fs::path entryPath = app.directory / fs::u8path(entry.name);
         const bool current = !folderEntry && entryPath == app.trackPath;
-        const std::string type = current ? "再生中" :
+        const std::string type = current ? "PLAYING" :
             (folderEntry ? "FOLDER" :
              (entry.playlist ? "PLAYLIST" : audioFormatName(entryPath)));
         drawTextBox(app, SDL_Rect{822, y, 162, 74},
@@ -1568,13 +1569,13 @@ void drawFilesBrowser(AppState& app) {
                     FontRole::Track, TextAlign::Center);
     }
     const int listHeight = visibleRows * kBrowserRowHeight;
-    fillRect(renderer, 1010, kBrowserHeaderHeight, 4, listHeight, kStyle.hairline);
+    fillRect(renderer, 1010, kBrowserHeaderHeight + kBrowserTabHeight, 4, listHeight, kStyle.hairline);
     if (!app.entries.empty()) {
         const int thumbHeight = std::max(12, static_cast<int>(
             static_cast<int64_t>(listHeight) * std::min<int>(visibleRows, app.entries.size()) /
             app.entries.size()));
         const int maxOffset = std::max(1, static_cast<int>(app.entries.size()) - visibleRows);
-        const int thumbY = kBrowserHeaderHeight +
+        const int thumbY = kBrowserHeaderHeight + kBrowserTabHeight +
             (listHeight - thumbHeight) * app.browseOffset / maxOffset;
         fillRect(renderer, 1009, thumbY, 6, thumbHeight, gAccent);
     }
@@ -1584,7 +1585,7 @@ void drawFilesBrowser(AppState& app) {
         "N","O","P","Q","R","S","T","U","V","W","X","Y","Z",
         "あ","か","さ","た","な","は","ま","や","ら","わ","他"
     };
-    const int tabTop = kHeight - kBrowserTabHeight;
+    const int tabTop = kBrowserHeaderHeight;
     const int currentGroup = app.entries.empty() ? -1 :
         app.entries[static_cast<std::size_t>(app.selected)].group;
     std::array<int, kBrowserGroupCount> populatedGroups{};
@@ -1695,7 +1696,7 @@ void drawPlaylistTracks(AppState& app) {
         const std::string name = std::to_string(index + 1) + ".  " +
             (entry.title.empty() ? entry.path.stem().u8string() : entry.title);
         drawListRow(app, row, name,
-                    current ? "再生中" :
+                    current ? "PLAYING" :
                         (exists ? audioFormatName(entry.path) : "MISSING"),
                     index == app.playlistTrackSelected,
                     app.playlistMoveMode && index == app.playlistTrackSelected,
@@ -1939,17 +1940,17 @@ void drawSettings(AppState& app) {
             if (keyActionRemappable(binding.action)) rows.push_back(&binding);
         const int rowCount = static_cast<int>(rows.size()) + 1;
         const int offset = std::clamp(app.keyMapOffset, 0,
-                                      std::max(0, rowCount - 10));
-        for (int visible = 0; visible < 10; ++visible) {
+                                      std::max(0, rowCount - 8));
+        for (int visible = 0; visible < 8; ++visible) {
             const int row = offset + visible;
             if (row >= rowCount) break;
-            const int y = 72 + visible * 58;
+            const int y = 68 + visible * 78;
             const bool selected = row == app.keyMapSelected;
             const bool resetRow = row == rowCount - 1;
             if (selected) {
-                drawButtonBase(app.renderer, 12, y, 988, 48, gAccent, true,
+                drawButtonBase(app.renderer, 12, y, 988, 70, gAccent, true,
                                false);
-                drawLed(app.renderer, 32, y + 26, gAccent, true);
+                drawLed(app.renderer, 32, y + 35, gAccent, true);
             }
             const std::string name = resetRow
                 ? "RESET DEFAULTS"
@@ -1958,14 +1959,14 @@ void drawSettings(AppState& app) {
                 ? "A"
                 : keyBindingLabel(*rows[static_cast<std::size_t>(row)]);
             if (selected && app.keyMapListening) value = "PRESS BUTTON...";
-            drawTextBox(app, SDL_Rect{64, y, 560, 52}, name,
+            drawTextBox(app, SDL_Rect{64, y, 560, 70}, name,
                         resetRow ? kStyle.red
                                  : (selected ? kStyle.text : kStyle.label),
                         FontRole::Button, TextAlign::Left, true);
-            drawTextBox(app, SDL_Rect{640, y, 330, 52}, value,
+            drawTextBox(app, SDL_Rect{640, y, 330, 70}, value,
                         selected ? gAccent : kStyle.label,
                         FontRole::Button, TextAlign::Right, true);
-            line(app.renderer, 12, y + 55, 1000, y + 55, kStyle.hairline);
+            line(app.renderer, 12, y + 74, 1000, y + 74, kStyle.hairline);
         }
         if (!app.keyMapMessage.empty()) {
             drawTextBox(app, SDL_Rect{16, 656, 992, 34}, app.keyMapMessage,
@@ -2032,28 +2033,42 @@ void drawSettings(AppState& app) {
         "OPEN", "OPEN", app.multiResStretch ? "ON" : "OFF",
         app.dacKeepAlive == 0 ? "OFF" : app.dacKeepAlive == 1 ? "LOW" : "HIGH", "HOLD A",
     }};
-    for (int i = 0; i < static_cast<int>(names.size()); ++i) {
-        const int y = 60 + i * 52;
+    constexpr int kVisibleSettings = 8;
+    constexpr int kSettingsRowHeight = 78;
+    const int settingsOffset = std::clamp(
+        app.settingsSelected - kVisibleSettings / 2, 0,
+        std::max(0, static_cast<int>(names.size()) - kVisibleSettings));
+    for (int visible = 0; visible < kVisibleSettings; ++visible) {
+        const int i = settingsOffset + visible;
+        if (i >= static_cast<int>(names.size())) break;
+        const int y = 68 + visible * kSettingsRowHeight;
         const bool selected = i == app.settingsSelected;
         if (selected) {
-            drawButtonBase(app.renderer, 12, y, 988, 48, gAccent, true, false);
-            drawLed(app.renderer, 32, y + 26, gAccent, true);
+            drawButtonBase(app.renderer, 12, y, 988, 70, gAccent, true, false);
+            drawLed(app.renderer, 32, y + 35, gAccent, true);
         }
         const Color nameColor = i == 11 ? kStyle.red :
             (selected ? kStyle.text : kStyle.label);
-        drawTextBox(app, SDL_Rect{64, y, 560, 52}, names[i], nameColor,
+        drawTextBox(app, SDL_Rect{64, y, 560, 70}, names[i], nameColor,
                     FontRole::Track, TextAlign::Left, true);
-        drawTextBox(app, SDL_Rect{640, y, 330, 52}, values[i],
+        drawTextBox(app, SDL_Rect{640, y, 330, 70}, values[i],
                     selected ? gAccent : kStyle.label,
-                    FontRole::Button, TextAlign::Right, true);
-        line(app.renderer, 12, y + 54, 1000, y + 54, kStyle.hairline);
+                    FontRole::Track, TextAlign::Right, true);
+        line(app.renderer, 12, y + 74, 1000, y + 74, kStyle.hairline);
         if (i == 11 && app.quitHolding) {
             const uint32_t elapsed = SDL_GetTicks() - app.quitHoldStartMs;
             const int width = static_cast<int>(
                 988 * std::min<uint32_t>(elapsed, 1000U) / 1000U);
-            fillRect(app.renderer, 12, y + 46, width, 6, kStyle.red);
+            fillRect(app.renderer, 12, y + 62, width, 6, kStyle.red);
         }
     }
+    if (settingsOffset > 0)
+        drawTextBox(app, SDL_Rect{960, 64, 48, 36}, "^", gAccent,
+                    FontRole::Track, TextAlign::Center);
+    if (settingsOffset + kVisibleSettings <
+        static_cast<int>(names.size()))
+        drawTextBox(app, SDL_Rect{960, 660, 48, 36}, "v", gAccent,
+                    FontRole::Track, TextAlign::Center);
     drawListFooter(app, "UP/DOWN SELECT   LEFT/RIGHT CHANGE   A OPEN   B BACK");
 }
 

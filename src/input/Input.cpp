@@ -512,7 +512,7 @@ void loadPlaylistTrack(AppState& app) {
 }
 
 constexpr int kSettingsItemCount = 12;
-constexpr int kKeyMapVisibleRows = 10;
+constexpr int kKeyMapVisibleRows = 8;
 
 
 void applyEq(AppState& app) {
