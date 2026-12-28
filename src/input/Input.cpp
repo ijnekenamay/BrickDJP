@@ -24,7 +24,8 @@ double tempoRange(const AppState& app) {
 
 double effectiveRate(const AppState& app) {
     return std::clamp((1.0 + app.tempoPercent / 100.0) *
-                      (1.0 + static_cast<double>(app.bend)), 0.01, 2.0);
+                      (1.0 + static_cast<double>(app.bend + app.stickBend)),
+                      0.01, 2.0);
 }
 
 void reportQueueFull(AppState& app) {
@@ -56,7 +57,7 @@ void setPosition(AppState& app, uint64_t frame, bool startPlaying) {
 }
 
 void updateRate(AppState& app) {
-    const float bendRate = 1.0f + app.bend;
+    const float bendRate = 1.0f + app.bend + app.stickBend;
     const float stretchRate = static_cast<float>(1.0 + app.tempoPercent / 100.0);
     const float playbackRate = app.masterTempo
         ? std::clamp(bendRate, 0.01f, 2.0f)
@@ -1869,12 +1870,66 @@ void handleControllerAxis(AppState& app, const SDL_ControllerAxisEvent& event) {
     }
     if (app.rightTriggerDown && std::abs(static_cast<int>(event.value)) > 14000)
         app.rightTriggerUsed = true;
-    if (event.axis == SDL_CONTROLLER_AXIS_LEFTX &&
-        std::abs(static_cast<int>(event.value)) > 14000 && app.audio.frames()) {
-        const int64_t delta = static_cast<int64_t>(event.value) * 5;
-        const int64_t next = std::clamp(static_cast<int64_t>(currentPosition(app)) + delta,
-                                        int64_t{0}, static_cast<int64_t>(app.audio.frames() - 1));
-        setPosition(app, static_cast<uint64_t>(next), app.audio.playing());
+    if (app.browsing) return;
+    if (event.axis == SDL_CONTROLLER_AXIS_LEFTX) {
+        if (app.functionDown) {
+            // Function + left stick: coarse seek (previous behaviour).
+            if (std::abs(static_cast<int>(event.value)) > 14000 &&
+                app.audio.frames()) {
+                const int64_t delta = static_cast<int64_t>(event.value) * 5;
+                const int64_t next = std::clamp(
+                    static_cast<int64_t>(currentPosition(app)) + delta,
+                    int64_t{0},
+                    static_cast<int64_t>(app.audio.frames() - 1));
+                setPosition(app, static_cast<uint64_t>(next),
+                            app.audio.playing());
+            }
+            return;
+        }
+        // Analog pitch bend for beatmatching: deflection-proportional,
+        // max +/-8%, soft curve for fine control near centre.
+        constexpr double kDeadZone = 6000.0;
+        const double value = static_cast<double>(event.value);
+        double amount = 0.0;
+        if (std::abs(value) > kDeadZone) {
+            const double norm =
+                (std::abs(value) - kDeadZone) / (32767.0 - kDeadZone);
+            amount = std::copysign(std::pow(norm, 1.5) * 0.08, value);
+        }
+        if (std::abs(amount - app.stickBend) > 0.00005) {
+            app.stickBend = static_cast<float>(amount);
+            updateRate(app);
+        }
+        return;
+    }
+    if (event.axis == SDL_CONTROLLER_AXIS_LEFTY && !app.functionDown) {
+        // Tempo fader: down = faster (CDJ style). Releasing the stick
+        // keeps the tempo; pickup prevents a jump on the next touch.
+        constexpr double kDeadZone = 4000.0;
+        const double value = static_cast<double>(event.value);
+        if (std::abs(value) <= kDeadZone) {
+            app.stickFaderPickedUp = false;
+            app.stickFaderLastTarget = 0.0;
+            return;
+        }
+        const double range = std::min(tempoRange(app), 50.0);
+        double target = value / 32767.0 * range;
+        if (std::abs(target) < 0.15) target = 0.0;
+        if (!app.stickFaderPickedUp) {
+            const bool crossed =
+                (app.stickFaderLastTarget - app.tempoPercent) *
+                    (target - app.tempoPercent) <= 0.0 &&
+                app.stickFaderLastTarget != 0.0;
+            if (std::abs(target - app.tempoPercent) < 0.3 || crossed)
+                app.stickFaderPickedUp = true;
+            app.stickFaderLastTarget = target;
+            if (!app.stickFaderPickedUp) return;
+        }
+        app.stickFaderLastTarget = target;
+        if (std::abs(target - app.tempoPercent) > 0.005) {
+            app.tempoPercent = target;
+            updateRate(app);
+        }
     }
 }
 

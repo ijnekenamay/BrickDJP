@@ -95,6 +95,9 @@ struct AppState {
     double tempoPercent = 0.0;
     int keyShiftSemitones = 0;
     float bend = 0.0f;
+    float stickBend = 0.0f;
+    bool stickFaderPickedUp = false;
+    double stickFaderLastTarget = 0.0;
     int tempoRangeIndex = 0;
     int themeIndex = 0;
     uint32_t themeOverlayUntilMs = 0;

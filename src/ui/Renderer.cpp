@@ -1360,7 +1360,7 @@ void drawDeck(AppState& app) {
     const uint64_t position = app.audio.position();
     const uint64_t duration = app.audio.frames();
     const double effectiveRate = std::clamp(
-        (1.0 + app.tempoPercent / 100.0) * (1.0 + app.bend), 0.01, 2.0);
+        (1.0 + app.tempoPercent / 100.0) * (1.0 + app.bend + app.stickBend), 0.01, 2.0);
     drawTextBox(app, SDL_Rect{24, 106, 470, 26}, "BPM",
                 kStyle.text, FontRole::Label);
     drawBpm(app, SDL_Rect{24, 130, 400, 176},
