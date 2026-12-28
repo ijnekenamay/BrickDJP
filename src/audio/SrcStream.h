@@ -22,6 +22,17 @@ public:
     void reset(uint32_t inputRate, uint32_t channels) {
         inputRate_ = inputRate ? inputRate : kOutputRate;
         channels_ = channels ? channels : 2;
+        // Polyphase coefficient table: computing coefficients per
+        // output frame cost ~40 points of render_pct on Cortex-A53.
+        const float ratio = static_cast<float>(inputRate_) / kOutputRate;
+        phaseTable_.resize(kPhases * RateResampler::kTaps);
+        std::array<float, RateResampler::kTaps> coeffs{};
+        for (int phase = 0; phase < kPhases; ++phase) {
+            RateResampler::coefficients(
+                static_cast<float>(phase) / kPhases, ratio, coeffs);
+            std::copy(coeffs.begin(), coeffs.end(),
+                      phaseTable_.begin() + phase * RateResampler::kTaps);
+        }
         clear();
     }
 
@@ -70,7 +81,6 @@ public:
         const std::size_t count = std::min(maxFrames, available());
         const double ratio = static_cast<double>(inputRate_) / kOutputRate;
         const bool passthrough = inputRate_ == kOutputRate;
-        std::array<float, RateResampler::kTaps> coeffs{};
         for (std::size_t i = 0; i < count; ++i) {
             const double pos = static_cast<double>(outputFrames_ + i) * ratio;
             if (passthrough) {
@@ -80,16 +90,23 @@ public:
                 continue;
             }
             const auto base = static_cast<int64_t>(std::floor(pos));
-            const float fraction = static_cast<float>(pos - base);
-            RateResampler::coefficients(
-                fraction, static_cast<float>(ratio), coeffs);
+            const double phasePos =
+                (pos - static_cast<double>(base)) * kPhases;
+            const int phase = static_cast<int>(phasePos) & (kPhases - 1);
+            const float phaseFrac =
+                static_cast<float>(phasePos - std::floor(phasePos));
+            const float* coeffsA =
+                phaseTable_.data() + phase * RateResampler::kTaps;
+            const float* coeffsB = phaseTable_.data() +
+                ((phase + 1) & (kPhases - 1)) * RateResampler::kTaps;
             float left = 0.0f;
             float right = 0.0f;
             for (int tap = 0; tap < RateResampler::kTaps; ++tap) {
                 const int64_t index = base + RateResampler::kFirstTap + tap;
                 if (index < 0 ||
                     index >= static_cast<int64_t>(inputFrames_)) continue;
-                const float c = coeffs[static_cast<std::size_t>(tap)];
+                const float c = coeffsA[tap] +
+                    (coeffsB[tap] - coeffsA[tap]) * phaseFrac;
                 left += c * sampleAt(static_cast<uint64_t>(index), 0);
                 right += c * sampleAt(static_cast<uint64_t>(index), 1);
             }
@@ -112,7 +129,7 @@ private:
     void trimHistory() {
         const double ratio = static_cast<double>(inputRate_) / kOutputRate;
         const double nextPos = static_cast<double>(outputFrames_) * ratio;
-        if (nextPos < 64.0) return;
+        if (nextPos < 64.0 || history_.size() < 32768) return;
         const auto keepFrom = static_cast<uint64_t>(nextPos) - 32;
         if (keepFrom <= historyStart_) return;
         const std::size_t drop =
@@ -126,6 +143,8 @@ private:
         historyStart_ = keepFrom;
     }
 
+    static constexpr int kPhases = 1024;
+    std::vector<float> phaseTable_;
     uint32_t inputRate_ = kOutputRate;
     uint32_t channels_ = 2;
     std::vector<float> history_;
