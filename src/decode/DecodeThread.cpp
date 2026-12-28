@@ -844,10 +844,16 @@ void DecodeThread::run() {
             audio_.markEndOfStream(UINT64_MAX);
         }
 
+        // Warm renders are expensive (about 750 ms each with Master
+        // Tempo on device) and block ring refill while they run, so
+        // render at most one per loop iteration and only while the
+        // ring holds at least ~22 s of audio. Phase 0 logs showed
+        // underruns clustering in warm bursts, not steady playback.
         if (decoder && stream &&
-            (audio_.ringAvailableBlocks() >= 512 ||
+            (audio_.ringAvailableBlocks() >= 1024 ||
              audio_.streamEnded(activeGeneration))) {
-            for (std::size_t i = 0; i < warmTargets.size(); ++i) {
+            bool renderedWarm = false;
+            for (std::size_t i = 0; i < warmTargets.size() && !renderedWarm; ++i) {
                 const uint64_t target = warmTargets[i];
                 if (target == UINT64_MAX) {
                     audio_.clearWarmRegion(i);
@@ -878,6 +884,7 @@ void DecodeThread::run() {
                                      audio_.warmCacheKey(), audio_.masterTempoEnabled(),
                                      audio_.tempoRate(), warmError);
                 perf.addWarm(std::chrono::steady_clock::now() - warmStarted);
+                renderedWarm = true;
                 if (warmOk) {
                     if (cacheSlot == kWarmTargetCount) {
                         if (overflowWarmOwnerIndex != kWarmTargetCount &&
