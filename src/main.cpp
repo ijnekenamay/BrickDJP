@@ -296,8 +296,77 @@ int main(int argc, char** argv) {
     auto nextSessionSave = std::chrono::steady_clock::now() +
                            std::chrono::seconds(1);
     auto nextMemoryLog = std::chrono::steady_clock::now();
+    Uint32 frameMsMax = 0;
+    Uint64 frameMsTotal = 0;
+    Uint32 frameCount = 0;
+    Uint32 eventAgeMaxMs = 0;
+    Uint32 latencyLogAtMs = SDL_GetTicks();
+    // Pump input before and after the frame's heavy work so a
+    // button press never waits a full render+save cycle. On the
+    // mali software renderer a frame can exceed 16 ms, which is
+    // directly audible as Hot Cue / tap latency.
+    auto pumpEvents = [&]() {
+        SDL_Event event{};
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) app.running = false;
+            else if (event.type == SDL_WINDOWEVENT &&
+                     event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                brickdjp::resetInputState(app);
+                startController = -1;
+                selectController = -1;
+                exitHold.update(false, false, SDL_GetTicks());
+            }
+            else if (event.type == SDL_KEYDOWN) brickdjp::handleKeyDown(app, event.key);
+            else if (event.type == SDL_KEYUP) brickdjp::handleKeyUp(app, event.key);
+            else if (event.type == SDL_CONTROLLERBUTTONDOWN) {
+                const auto button =
+                    static_cast<SDL_GameControllerButton>(event.cbutton.button);
+                if (button == SDL_CONTROLLER_BUTTON_START) {
+                    startController = event.cbutton.which;
+                } else if (button == SDL_CONTROLLER_BUTTON_BACK) {
+                    selectController = event.cbutton.which;
+                }
+                brickdjp::handleControllerButton(
+                    app, button, true, event.cbutton.timestamp);
+                exitHold.update(startController >= 0 && startController == selectController,
+                                app.functionDown, event.cbutton.timestamp);
+            } else if (event.type == SDL_CONTROLLERBUTTONUP) {
+                const auto button =
+                    static_cast<SDL_GameControllerButton>(event.cbutton.button);
+                if (button == SDL_CONTROLLER_BUTTON_START &&
+                    startController == event.cbutton.which) {
+                    startController = -1;
+                } else if (button == SDL_CONTROLLER_BUTTON_BACK &&
+                           selectController == event.cbutton.which) {
+                    selectController = -1;
+                }
+                brickdjp::handleControllerButton(
+                    app, button, false, event.cbutton.timestamp);
+                exitHold.update(startController >= 0 && startController == selectController,
+                                app.functionDown, event.cbutton.timestamp);
+            } else if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
+                if (startController == event.cdevice.which) startController = -1;
+                if (selectController == event.cdevice.which) selectController = -1;
+                exitHold.update(false, false, SDL_GetTicks());
+                brickdjp::resetInputState(app);
+            } else if (event.type == SDL_CONTROLLERAXISMOTION) {
+                brickdjp::handleControllerAxis(app, event.caxis);
+            } else if (event.type == SDL_CONTROLLERDEVICEADDED &&
+                       !app.controller && SDL_IsGameController(event.cdevice.which)) {
+                app.controller = SDL_GameControllerOpen(event.cdevice.which);
+            }
+        }
+        if (startController >= 0 && startController == selectController &&
+            brickdjp::findInputBinding(brickdjp::SelectModifier,
+                                       brickdjp::InputButton::Start) &&
+            exitHold.update(true, app.functionDown, SDL_GetTicks())) {
+            app.running = false;
+        }
+    };
+    pumpEvents();
     while (app.running) {
         const Uint32 frameStarted = SDL_GetTicks();
+        pumpEvents();
         if (std::chrono::steady_clock::now() >= nextMemoryLog) {
             nextMemoryLog += std::chrono::seconds(1);
             const brickdjp::MemoryStatus memory = brickdjp::readMemoryStatus();
@@ -405,64 +474,25 @@ int main(int argc, char** argv) {
             }
         }
 
-        SDL_Event event{};
-        while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_QUIT) app.running = false;
-            else if (event.type == SDL_WINDOWEVENT &&
-                     event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-                brickdjp::resetInputState(app);
-                startController = -1;
-                selectController = -1;
-                exitHold.update(false, false, SDL_GetTicks());
-            }
-            else if (event.type == SDL_KEYDOWN) brickdjp::handleKeyDown(app, event.key);
-            else if (event.type == SDL_KEYUP) brickdjp::handleKeyUp(app, event.key);
-            else if (event.type == SDL_CONTROLLERBUTTONDOWN) {
-                const auto button =
-                    static_cast<SDL_GameControllerButton>(event.cbutton.button);
-                if (button == SDL_CONTROLLER_BUTTON_START) {
-                    startController = event.cbutton.which;
-                } else if (button == SDL_CONTROLLER_BUTTON_BACK) {
-                    selectController = event.cbutton.which;
-                }
-                brickdjp::handleControllerButton(
-                    app, button, true, event.cbutton.timestamp);
-                exitHold.update(startController >= 0 && startController == selectController,
-                                app.functionDown, event.cbutton.timestamp);
-            } else if (event.type == SDL_CONTROLLERBUTTONUP) {
-                const auto button =
-                    static_cast<SDL_GameControllerButton>(event.cbutton.button);
-                if (button == SDL_CONTROLLER_BUTTON_START &&
-                    startController == event.cbutton.which) {
-                    startController = -1;
-                } else if (button == SDL_CONTROLLER_BUTTON_BACK &&
-                           selectController == event.cbutton.which) {
-                    selectController = -1;
-                }
-                brickdjp::handleControllerButton(
-                    app, button, false, event.cbutton.timestamp);
-                exitHold.update(startController >= 0 && startController == selectController,
-                                app.functionDown, event.cbutton.timestamp);
-            } else if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
-                if (startController == event.cdevice.which) startController = -1;
-                if (selectController == event.cdevice.which) selectController = -1;
-                exitHold.update(false, false, SDL_GetTicks());
-                brickdjp::resetInputState(app);
-            } else if (event.type == SDL_CONTROLLERAXISMOTION) {
-                brickdjp::handleControllerAxis(app, event.caxis);
-            } else if (event.type == SDL_CONTROLLERDEVICEADDED &&
-                       !app.controller && SDL_IsGameController(event.cdevice.which)) {
-                app.controller = SDL_GameControllerOpen(event.cdevice.which);
-            }
-        }
-        if (startController >= 0 && startController == selectController &&
-            brickdjp::findInputBinding(brickdjp::SelectModifier,
-                                       brickdjp::InputButton::Start) &&
-            exitHold.update(true, app.functionDown, SDL_GetTicks())) {
-            app.running = false;
-        }
         brickdjp::updateInputRepeat(app, SDL_GetTicks());
         brickdjp::renderFrame(app);
+        pumpEvents();
+        {
+            const Uint32 frameMs = SDL_GetTicks() - frameStarted;
+            frameMsMax = std::max(frameMsMax, frameMs);
+            frameMsTotal += frameMs;
+            ++frameCount;
+            if (SDL_GetTicks() - latencyLogAtMs >= 5000U && frameCount > 0) {
+                SDL_Log("LATENCY frame_ms_avg=%.1f frame_ms_max=%u event_age_max_ms=%u",
+                        static_cast<double>(frameMsTotal) / frameCount,
+                        frameMsMax, eventAgeMaxMs);
+                latencyLogAtMs = SDL_GetTicks();
+                frameMsMax = 0;
+                frameMsTotal = 0;
+                frameCount = 0;
+                eventAgeMaxMs = 0;
+            }
+        }
         if ((rendererInfo.flags & SDL_RENDERER_PRESENTVSYNC) == 0) {
             const Uint32 elapsed = SDL_GetTicks() - frameStarted;
             if (elapsed < 16) SDL_Delay(16 - elapsed);

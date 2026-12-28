@@ -34,11 +34,15 @@ bool AudioEngine::open(std::string& error) {
     desired.samples = requestedSamples_;
     desired.callback = &AudioEngine::audioCallback;
     desired.userdata = this;
-    device_ = SDL_OpenAudioDevice(nullptr, 0, &desired, nullptr, 0);
+    SDL_AudioSpec obtained{};
+    device_ = SDL_OpenAudioDevice(nullptr, 0, &desired, &obtained, 0);
     if (!device_) {
         error = std::string("AUDIO INIT FAILED: ") + SDL_GetError();
         return false;
     }
+    SDL_Log("AUDIO: freq=%d channels=%d samples=%u (%.1f ms buffer)",
+            obtained.freq, obtained.channels, obtained.samples,
+            1000.0 * obtained.samples / std::max(1, obtained.freq));
     SDL_PauseAudioDevice(device_, 0);
     return true;
 }
