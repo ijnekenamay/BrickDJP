@@ -164,8 +164,11 @@ uint64_t AudioEngine::warmHitCount() const noexcept {
 
 uint64_t AudioEngine::warmCacheKey() const noexcept {
     if (!masterTempoSnapshot_.load(std::memory_order_acquire)) return 0;
+    // Quantize to 0.1% tempo buckets so small tempo tweaks do not
+    // invalidate every warm region; the source-step error is inaudible
+    // over a warm window and the ring takes over seamlessly.
     const double scaledRate = static_cast<double>(
-        tempoRateSnapshot_.load(std::memory_order_acquire)) * 1000000.0;
+        tempoRateSnapshot_.load(std::memory_order_acquire)) * 1000.0;
     return UINT64_C(0x8000000000000000) |
            static_cast<uint64_t>(std::llround(scaledRate));
 }
