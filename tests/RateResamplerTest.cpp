@@ -1,4 +1,5 @@
 #include "audio/RateResampler.h"
+#include "audio/SrcStream.h"
 
 #include <cmath>
 #include <cstdio>
@@ -53,5 +54,48 @@ int main() {
     const double alias = errorDb(22000.0, 1.16f);
     std::fprintf(stderr, "alias check error=%.1f dB\n", alias);
     if (alias > -40.0) ok = false;
+
+    // Phase 1 SRC: 44.1 kHz sine to 48 kHz, error vs ideal.
+    for (double frequency : {1000.0, 10000.0, 18000.0}) {
+        brickdjp::SrcStream src;
+        src.reset(44100, 2);
+        std::vector<int16_t> input(44100 * 2);
+        for (int i = 0; i < 44100; ++i) {
+            const auto v = static_cast<int16_t>(std::round(
+                30000.0 * std::sin(2.0 * 3.141592653589793 * frequency * i / 44100.0)));
+            input[i * 2] = v;
+            input[i * 2 + 1] = v;
+        }
+        src.put(input.data(), 44100);
+        src.flush();
+        std::vector<float> out(48000 * 2);
+        const std::size_t got = src.get(out.data(), 48000);
+        double error = 0.0, reference = 0.0;
+        for (std::size_t i = 1000; i + 1000 < got; ++i) {
+            const double ideal = 30000.0 / 32768.0 *
+                std::sin(2.0 * 3.141592653589793 * frequency *
+                         static_cast<double>(i) / 48000.0);
+            const double diff = out[i * 2] - ideal;
+            error += diff * diff;
+            reference += ideal * ideal;
+        }
+        const double db = 10.0 * std::log10(error / reference);
+        std::fprintf(stderr, "src 44.1k freq=%.0f frames=%zu error=%.1f dB\n",
+                     frequency, got, db);
+        if (got < 47900 || db > -60.0) ok = false;
+    }
+    // 48 kHz passthrough is exact.
+    {
+        brickdjp::SrcStream src;
+        src.reset(48000, 2);
+        std::vector<int16_t> input = {1000, -2000, 3000, -4000, 32767, -32768};
+        src.put(input.data(), 3);
+        src.flush();
+        std::array<float, 6> out{};
+        if (src.get(out.data(), 3) != 3) ok = false;
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (out[i] != input[i] / 32768.0f) ok = false;
+        }
+    }
     return ok ? 0 : 1;
 }

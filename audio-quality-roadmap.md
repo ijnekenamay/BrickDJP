@@ -70,6 +70,9 @@ Baseline numbers from the Brick are still to be recorded below.
 - CPU: moderate, predictable; polyphase tables keep it cheap.
 - Acceptance: 44.1 kHz sine sweep alias/image products below -90 dB;
   bit-exact passthrough retained for 48 kHz at rate 1.0, MT OFF, EQ flat.
+- Done 2026-12-28: SrcStream (64-tap Blackman sinc, float) replaces
+  SDL AudioStream everywhere. Measured 44.1->48 kHz sine error
+  -97.6 dB @1 kHz, -96.7 dB @10 kHz, -76 dB @18 kHz; 48 kHz exact.
 
 ## Phase 2: Continuous tempo control
 

@@ -4,6 +4,7 @@
 #include "core/PerfStats.h"
 
 #include <SDL.h>
+#include "audio/SrcStream.h"
 #include "audio/TimeStretch.h"
 
 #include <algorithm>
@@ -49,6 +50,11 @@ uint64_t stretchLatencyFrames(const TimeStretcher& stretcher) {
 constexpr float kStretchInputGain = 0.79432823f;   // -2 dB
 constexpr float kStretchOutputGain = 1.2589254f;   // +2 dB
 
+int16_t floatToInt16(float sample) {
+    return static_cast<int16_t>(
+        std::clamp(std::round(sample * 32767.0f), -32768.0f, 32767.0f));
+}
+
 int16_t stretchOutputSample(float sample) {
     float value = sample * kStretchOutputGain;
     constexpr float knee = 0.85f;
@@ -70,11 +76,11 @@ enum class StretchBlockResult {
 };
 
 StretchBlockResult fillStretchedBlock(
-    AudioDecoder& decoder, SDL_AudioStream* stream,
+    AudioDecoder& decoder, SrcStream& stream,
     TimeStretcher& stretcher, const AudioFormat& format,
     uint64_t loopIn, uint64_t boundary, bool looping, double tempoRate,
     uint64_t& trimUntil,
-    int16_t* input, int16_t* converted, float* stretched,
+    int16_t* input, float* converted, float* stretched,
     int16_t* output, double& sourceCursor, uint64_t& decoderCursor,
     uint64_t& converterCursor, bool& sourceEnded, bool& converterFlushed,
     bool& stretcherFlushed, std::size_t& outputFrames, std::string& error) {
@@ -90,7 +96,7 @@ StretchBlockResult fillStretchedBlock(
                 error = "LOOP SEEK FAILED";
                 return StretchBlockResult::Failed;
             }
-            SDL_AudioStreamClear(stream);
+            stream.clear();
             stretcher.clear();
             stretcher.setTempo(tempoRate);
             sourceCursor = static_cast<double>(loopIn);
@@ -142,29 +148,14 @@ StretchBlockResult fillStretchedBlock(
             continue;
         }
 
-        const int availableBytes = SDL_AudioStreamAvailable(stream);
-        if (availableBytes < 0) {
-            error = std::string("AUDIO STREAM FAILED: ") + SDL_GetError();
-            return StretchBlockResult::Failed;
-        }
-        if (availableBytes > 0 && converterCursor < boundary) {
+        if (stream.available() > 0 && converterCursor < boundary) {
             const uint64_t remaining = boundary - converterCursor;
             const std::size_t wantedFrames = static_cast<std::size_t>(
                 std::min<uint64_t>(remaining, kInputBlockFrames));
-            const int wantedBytes = static_cast<int>(
-                wantedFrames * 2 * sizeof(int16_t));
-            const int bytesRead = SDL_AudioStreamGet(
-                stream, converted, std::min(availableBytes, wantedBytes));
-            if (bytesRead < 0) {
-                error = std::string("AUDIO STREAM READ FAILED: ") + SDL_GetError();
-                return StretchBlockResult::Failed;
-            }
-            const std::size_t framesRead = static_cast<std::size_t>(bytesRead) /
-                                           (2 * sizeof(int16_t));
+            const std::size_t framesRead = stream.get(converted, wantedFrames);
             if (framesRead > 0) {
                 for (std::size_t i = 0; i < framesRead * 2; ++i) {
-                    stretched[i] = static_cast<float>(converted[i]) /
-                                   32768.0f * kStretchInputGain;
+                    stretched[i] = converted[i] * kStretchInputGain;
                 }
                 stretcher.putSamples(stretched, static_cast<uint32_t>(framesRead));
                 converterCursor += framesRead;
@@ -174,10 +165,7 @@ StretchBlockResult fillStretchedBlock(
 
         if (sourceEnded) {
             if (!converterFlushed) {
-                if (SDL_AudioStreamFlush(stream) != 0) {
-                    error = std::string("AUDIO STREAM FLUSH FAILED: ") + SDL_GetError();
-                    return StretchBlockResult::Failed;
-                }
+                stream.flush();
                 converterFlushed = true;
                 continue;
             }
@@ -214,23 +202,13 @@ StretchBlockResult fillStretchedBlock(
             std::fill_n(input,
                         static_cast<std::size_t>(skippedFrames) * format.channels,
                         int16_t{0});
-            const int silenceBytes = static_cast<int>(
-                skippedFrames * format.channels * sizeof(int16_t));
-            if (SDL_AudioStreamPut(stream, input, silenceBytes) != 0) {
-                error = std::string("AUDIO STREAM RECOVERY FAILED: ") + SDL_GetError();
-                return StretchBlockResult::Failed;
-            }
+            stream.put(input, static_cast<std::size_t>(skippedFrames));
             decoderCursor = recoveryPosition;
             if (decoderCursor >= sourceBoundary) sourceEnded = true;
             continue;
         }
         decoderCursor += framesRead;
-        const int bytes = static_cast<int>(framesRead * format.channels *
-                                           sizeof(int16_t));
-        if (SDL_AudioStreamPut(stream, input, bytes) != 0) {
-            error = std::string("AUDIO STREAM INPUT FAILED: ") + SDL_GetError();
-            return StretchBlockResult::Failed;
-        }
+        stream.put(input, static_cast<std::size_t>(framesRead));
         if (decoderCursor >= sourceBoundary) sourceEnded = true;
     }
 }
@@ -258,20 +236,14 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
         return false;
     }
 
-    SDL_AudioStream* stream = SDL_NewAudioStream(
-        AUDIO_S16SYS, static_cast<Uint8>(format.channels),
-        static_cast<int>(format.sampleRate), AUDIO_S16SYS, 2,
-        static_cast<int>(kOutputRate));
-    if (!stream) {
-        error = std::string("WARM BUFFER CONVERTER FAILED: ") + SDL_GetError();
-        return false;
-    }
+    SrcStream stream;
+    stream.reset(format.sampleRate, format.channels);
 
     if (masterTempo) {
         TimeStretcher stretcher;
         stretcher.setTempo(tempoRate);
         std::array<int16_t, kInputBlockFrames * 8> input{};
-        std::array<int16_t, kInputBlockFrames * 2> converted{};
+        std::array<float, kInputBlockFrames * 2> converted{};
         std::array<float, kInputBlockFrames * 2> stretched{};
         std::array<int16_t, kStretchedBlockFrames * 2> output{};
         const uint64_t latencyFrames = stretchLatencyFrames(stretcher);
@@ -280,7 +252,6 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
             : 0;
         const uint64_t decodeSourceStart = sourceFrameAt(decodeStart, format.sampleRate);
         if (!decoder->seek(decodeSourceStart)) {
-            SDL_FreeAudioStream(stream);
             error = "WARM BUFFER SEEK FAILED";
             return false;
         }
@@ -298,7 +269,6 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
         std::size_t filledFrames = 0;
         for (uint32_t passes = 0; filledFrames < samples.size() / 2; ++passes) {
             if (passes > kMaxLoopPasses) {
-                SDL_FreeAudioStream(stream);
                 error = "TRACK INVALID";
                 return false;
             }
@@ -312,7 +282,6 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
                 converterFlushed, stretcherFlushed, blockFrames, error);
             if (result == StretchBlockResult::Finished) break;
             if (result == StretchBlockResult::Failed) {
-                SDL_FreeAudioStream(stream);
                 return false;
             }
             if (result == StretchBlockResult::LoopRestarted) continue;
@@ -320,7 +289,6 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
                         blockFrames * 2 * sizeof(int16_t));
             filledFrames += blockFrames;
         }
-        SDL_FreeAudioStream(stream);
         if (!error.empty()) return false;
         if (filledFrames == 0) {
             error = "WARM BUFFER EMPTY";
@@ -348,28 +316,18 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
             error = "TRACK INVALID";
             break;
         }
-        const int availableBytes = SDL_AudioStreamAvailable(stream);
-        if (availableBytes < 0) {
-            error = std::string("WARM BUFFER STREAM FAILED: ") + SDL_GetError();
-            break;
-        }
-        if (availableBytes > 0) {
+        if (stream.available() > 0) {
             const std::size_t remaining = samples.size() / 2 - filledFrames;
             const std::size_t wantedFrames = discardFrames > 0
                 ? std::min<std::size_t>(discardFrames, 2048)
                 : std::min<std::size_t>(remaining, 2048);
-            const int wantedBytes = static_cast<int>(wantedFrames * 2 * sizeof(int16_t));
-            const int bytesToRead = std::min(availableBytes, wantedBytes);
-            int16_t* destination = discardFrames > 0
-                ? input.data()
-                : samples.data() + filledFrames * 2;
-            const int bytesRead = SDL_AudioStreamGet(stream, destination, bytesToRead);
-            if (bytesRead < 0) {
-                error = std::string("WARM BUFFER READ FAILED: ") + SDL_GetError();
-                break;
+            std::array<float, 2048 * 2> scratch{};
+            const std::size_t framesRead = stream.get(scratch.data(), wantedFrames);
+            if (discardFrames == 0) {
+                for (std::size_t i = 0; i < framesRead * 2; ++i) {
+                    samples[filledFrames * 2 + i] = floatToInt16(scratch[i]);
+                }
             }
-            const std::size_t framesRead = static_cast<std::size_t>(bytesRead) /
-                                           (2 * sizeof(int16_t));
             if (discardFrames > 0) {
                 discardFrames -= std::min(discardFrames, framesRead);
             } else {
@@ -380,10 +338,7 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
 
         if (sourceEnded) {
             if (!streamFlushed) {
-                if (SDL_AudioStreamFlush(stream) != 0) {
-                    error = std::string("WARM BUFFER FLUSH FAILED: ") + SDL_GetError();
-                    break;
-                }
+                stream.flush();
                 streamFlushed = true;
                 continue;
             }
@@ -402,15 +357,8 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
             sourceEnded = true;
             continue;
         }
-        const int bytes = static_cast<int>(framesRead * format.channels *
-                                           sizeof(int16_t));
-        if (SDL_AudioStreamPut(stream, input.data(), bytes) != 0) {
-            error = std::string("WARM BUFFER INPUT FAILED: ") + SDL_GetError();
-            break;
-        }
+        stream.put(input.data(), static_cast<std::size_t>(framesRead));
     }
-
-    SDL_FreeAudioStream(stream);
     if (!error.empty()) return false;
     if (filledFrames == 0) {
         error = "WARM BUFFER EMPTY";
@@ -548,10 +496,11 @@ void DecodeThread::addWaveformFrames(const int16_t* samples, std::size_t frames,
 
 void DecodeThread::run() {
     std::unique_ptr<AudioDecoder> decoder;
-    SDL_AudioStream* stream = nullptr;
+    SrcStream stream;
+    bool streamReady = false;
     TimeStretcher stretcher;
     std::array<int16_t, kInputBlockFrames * 8> input{};
-    std::array<int16_t, kInputBlockFrames * 2> converted{};
+    std::array<float, kInputBlockFrames * 2> converted{};
     std::array<float, kInputBlockFrames * 2> stretched{};
     std::array<int16_t, kAudioBlockFrames * 2> output{};
     AudioFormat format{};
@@ -583,11 +532,9 @@ void DecodeThread::run() {
     bool sourceEnded = false;
     bool streamFlushed = false;
 
-    const auto releaseStream = [&stream] {
-        if (stream) {
-            SDL_FreeAudioStream(stream);
-            stream = nullptr;
-        }
+    const auto releaseStream = [&stream, &streamReady] {
+        stream.clear();
+        streamReady = false;
     };
 
     // Phase 0 measurement: one PERF line every few seconds to SDL_Log
@@ -733,21 +680,12 @@ void DecodeThread::run() {
                 }
             }
             logStage("probe-decode");
-            SDL_AudioStream* candidateStream = SDL_NewAudioStream(
-                AUDIO_S16SYS, static_cast<Uint8>(candidateFormat.channels),
-                static_cast<int>(candidateFormat.sampleRate), AUDIO_S16SYS, 2,
-                static_cast<int>(kOutputRate));
-            if (!candidateStream) {
-                failLoad(std::string("AUDIO CONVERTER INIT FAILED: ") + SDL_GetError());
-                continue;
-            }
 
             {
                 std::lock_guard<std::mutex> lock(commandMutex_);
                 if (stopping_ ||
                     latestLoadRequestId_.load(std::memory_order_acquire) !=
                         request->requestId) {
-                    SDL_FreeAudioStream(candidateStream);
                     continue;
                 }
                 activeGeneration = audio_.beginTrackLoad();
@@ -759,7 +697,8 @@ void DecodeThread::run() {
             logStage("decode-start");
             releaseStream();
             decoder = std::move(candidate);
-            stream = candidateStream;
+            stream.reset(candidateFormat.sampleRate, candidateFormat.channels);
+            streamReady = true;
             activePath = request->path;
             format = candidateFormat;
             totalOutputFrames = outputFrameCount(format.frames, format.sampleRate);
@@ -820,7 +759,7 @@ void DecodeThread::run() {
                 publishResult(std::move(result));
                 continue;
             }
-            SDL_AudioStreamClear(stream);
+            stream.clear();
             outputCursor = decodeStart;
             stretchSourceCursor = static_cast<double>(decodeStart);
             stretchTrimUntil = trimUntil;
@@ -849,7 +788,7 @@ void DecodeThread::run() {
         // render at most one per loop iteration and only while the
         // ring holds at least ~22 s of audio. Phase 0 logs showed
         // underruns clustering in warm bursts, not steady playback.
-        if (decoder && stream &&
+        if (decoder && streamReady &&
             (audio_.ringAvailableBlocks() >= 1024 ||
              audio_.streamEnded(activeGeneration))) {
             bool renderedWarm = false;
@@ -906,7 +845,7 @@ void DecodeThread::run() {
             }
         }
 
-        if (!decoder || !stream) {
+        if (!decoder || !streamReady) {
             std::unique_lock<std::mutex> lock(commandMutex_);
             commandCondition_.wait_for(lock, std::chrono::milliseconds(20),
                                        [this] { return stopping_ || pendingLoad_.has_value(); });
@@ -1002,7 +941,7 @@ void DecodeThread::run() {
                     decodeError = "LOOP SEEK FAILED";
                     break;
                 }
-                SDL_AudioStreamClear(stream);
+                stream.clear();
                 outputCursor = audio_.loopIn();
                 blockStartFrame = outputCursor;
                 decoderFrameCursor = sourceFrameAt(outputCursor, format.sampleRate);
@@ -1013,7 +952,7 @@ void DecodeThread::run() {
             if (!looping && outputCursor >= totalOutputFrames) {
                 sourceEnded = true;
                 streamFlushed = true;
-                SDL_AudioStreamClear(stream);
+                stream.clear();
                 break;
             }
 
@@ -1027,22 +966,12 @@ void DecodeThread::run() {
             }
             if (requestedFrames == 0) break;
 
-            const int availableBytes = SDL_AudioStreamAvailable(stream);
-            if (availableBytes < 0) {
-                decodeError = std::string("AUDIO STREAM FAILED: ") + SDL_GetError();
-                break;
-            }
-            if (availableBytes > 0) {
-                const int requestedBytes = static_cast<int>(requestedFrames * 2 * sizeof(int16_t));
-                const int bytesToRead = std::min(availableBytes, requestedBytes);
-                const int bytesRead = SDL_AudioStreamGet(
-                    stream, output.data() + filledFrames * 2, bytesToRead);
-                if (bytesRead < 0) {
-                    decodeError = std::string("AUDIO STREAM FAILED: ") + SDL_GetError();
-                    break;
+            if (stream.available() > 0) {
+                const std::size_t framesRead =
+                    stream.get(stretched.data(), requestedFrames);
+                for (std::size_t i = 0; i < framesRead * 2; ++i) {
+                    output[filledFrames * 2 + i] = floatToInt16(stretched[i]);
                 }
-                const std::size_t framesRead = static_cast<std::size_t>(bytesRead) /
-                                              (2 * sizeof(int16_t));
                 filledFrames += framesRead;
                 outputCursor += framesRead;
                 if (framesRead > 0) continue;
@@ -1050,10 +979,7 @@ void DecodeThread::run() {
 
             if (sourceEnded) {
                 if (!streamFlushed) {
-                    if (SDL_AudioStreamFlush(stream) != 0) {
-                        decodeError = std::string("AUDIO STREAM FLUSH FAILED: ") + SDL_GetError();
-                        break;
-                    }
+                    stream.flush();
                     streamFlushed = true;
                     continue;
                 }
@@ -1086,24 +1012,13 @@ void DecodeThread::run() {
                 std::fill_n(input.data(),
                             static_cast<std::size_t>(skippedFrames) * format.channels,
                             int16_t{0});
-                const int silenceBytes = static_cast<int>(
-                    skippedFrames * format.channels * sizeof(int16_t));
-                if (SDL_AudioStreamPut(stream, input.data(), silenceBytes) != 0) {
-                    decodeError = std::string("AUDIO STREAM RECOVERY FAILED: ") +
-                                  SDL_GetError();
-                    sourceEnded = true;
-                    continue;
-                }
+                stream.put(input.data(),
+                           static_cast<std::size_t>(skippedFrames));
                 decoderFrameCursor = recoveryPosition;
                 continue;
             }
             decoderFrameCursor += framesRead;
-            const int bytes = static_cast<int>(framesRead * format.channels *
-                                               sizeof(int16_t));
-            if (SDL_AudioStreamPut(stream, input.data(), bytes) != 0) {
-                decodeError = std::string("AUDIO STREAM INPUT FAILED: ") + SDL_GetError();
-                sourceEnded = true;
-            }
+            stream.put(input.data(), static_cast<std::size_t>(framesRead));
         }
 
         perf.addBusy(std::chrono::steady_clock::now() - decodeStarted,
@@ -1128,14 +1043,13 @@ void DecodeThread::run() {
             continue;
         }
 
-        const int remainingBytes = SDL_AudioStreamAvailable(stream);
-        if (sourceEnded && streamFlushed && remainingBytes == 0) {
+        if (sourceEnded && streamFlushed && stream.available() == 0) {
             const bool looping = audio_.loopEnabled() &&
                 audio_.loopOut() > audio_.loopIn() &&
                 audio_.loopIn() < totalOutputFrames;
             if (looping && audio_.loopOut() >= totalOutputFrames) {
                 if (decoder->seek(sourceFrameAt(audio_.loopIn(), format.sampleRate))) {
-                    SDL_AudioStreamClear(stream);
+                    stream.clear();
                     outputCursor = audio_.loopIn();
                     decoderFrameCursor = sourceFrameAt(outputCursor, format.sampleRate);
                     sourceEnded = false;
@@ -1150,7 +1064,8 @@ void DecodeThread::run() {
             }
             audio_.markEndOfStream(activeGeneration, outputCursor);
         } else if (sourceEnded && !streamFlushed) {
-            if (SDL_AudioStreamFlush(stream) == 0) streamFlushed = true;
+            stream.flush();
+            streamFlushed = true;
         }
     }
 
