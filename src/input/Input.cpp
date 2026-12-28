@@ -123,14 +123,51 @@ bool requireBpm(AppState& app) {
     return false;
 }
 
+// Snap a tap position to the nearest real onset in the detail waveform
+// (+/-90 ms). Human tap jitter and output latency then stop polluting
+// the BPM and grid phase; the tap only has to land near the beat.
+bool snapTapToOnset(const AppState& app, int64_t& position) {
+    if (!app.detailWaveform || app.detailWaveform->empty()) return false;
+    const auto& points = *app.detailWaveform;
+    constexpr double framesPerPoint =
+        kAudioRate / static_cast<double>(kDetailPointsPerSecond);
+    constexpr int64_t windowPoints = 27;  // ~90 ms each side
+    const int64_t center = static_cast<int64_t>(
+        static_cast<double>(position) / framesPerPoint);
+    const int64_t first = std::max<int64_t>(2, center - windowPoints);
+    const int64_t last = std::min<int64_t>(
+        static_cast<int64_t>(points.size()) - 1, center + windowPoints);
+    double bestScore = 0.0;
+    int64_t bestIndex = -1;
+    for (int64_t i = first; i <= last; ++i) {
+        const auto& now = points[static_cast<std::size_t>(i)];
+        const auto& before = points[static_cast<std::size_t>(i - 2)];
+        const double score =
+            std::max(0, static_cast<int>(now.low) - before.low) +
+            0.5 * std::max(0, static_cast<int>(now.mid) - before.mid) +
+            0.25 * std::max(0, static_cast<int>(now.high) - before.high);
+        if (score > bestScore) {
+            bestScore = score;
+            bestIndex = i;
+        }
+    }
+    if (bestIndex < 0 || bestScore < 20.0) return false;
+    position = static_cast<int64_t>(
+        static_cast<double>(bestIndex) * framesPerPoint);
+    return true;
+}
+
 void tapTempo(AppState& app, uint32_t eventMs) {
     std::optional<int64_t> position;
+    bool snapped = false;
     if (app.audio.playing()) {
         position = tapSongPosition(currentPosition(app), SDL_GetTicks(), eventMs,
                                    effectiveRate(app), kOutputLatencyMs);
+        snapped = snapTapToOnset(app, *position);
     }
     const auto result = app.bpmModel.tapAt(eventMs, position, app.tempoPercent,
-                                           static_cast<int64_t>(app.cuePosition));
+                                           static_cast<int64_t>(app.cuePosition),
+                                           snapped);
     if (result.updated) {
         syncBpm(app);
         app.status = result.confirmed ? "TAP BPM SET" : "TAP BPM (PROVISIONAL)";
@@ -197,6 +234,15 @@ void activateHotCue(AppState& app, int slot, bool remove) {
         setPosition(app, static_cast<uint64_t>(cue), true);
         app.status = "HOT CUE " + std::string(1, static_cast<char>('A' + slot)) + " GO";
     }
+}
+
+void returnToStart(AppState& app) {
+    if (!app.audio.frames()) return;
+    const uint64_t target = app.bpmModel.set
+        ? static_cast<uint64_t>(std::max<int64_t>(0, app.bpmModel.phase))
+        : app.cuePosition;
+    setPosition(app, target, app.audio.playing());
+    app.status = "RETURN TO START";
 }
 
 void togglePlay(AppState& app) {
@@ -1163,7 +1209,8 @@ void handleKeyDown(AppState& app, const SDL_KeyboardEvent& event) {
         return;
     }
 
-    if (key == SDLK_SPACE) togglePlay(app);
+    if (key == SDLK_HOME) returnToStart(app);
+    else if (key == SDLK_SPACE) togglePlay(app);
     else if (key == SDLK_c) startCuePreview(app);
     else if (key == SDLK_UP) startDpadHold(app, true);
     else if (key == SDLK_DOWN) startDpadHold(app, false);
@@ -1337,6 +1384,7 @@ void dispatchDeckAction(AppState& app, InputAction action, InputButton mapped,
         case InputAction::Cue: startCuePreview(app); break;
         case InputAction::Tap: tapTempo(app, timestampMs); break;
         case InputAction::Quantize: toggleQuantize(app); break;
+        case InputAction::ReturnToStart: returnToStart(app); break;
         case InputAction::TempoUp: case InputAction::FineUp:
             startDpadHold(app, true);
             app.dpadHoldFine = action == InputAction::FineUp;

@@ -16,7 +16,7 @@ enum class InputAction : uint8_t {
     LoopDouble, LoopHalf, JumpLess, JumpMore, Page, Range, Browse,
     FineUp, FineDown, GridLeft, GridRight, BpmDown, BpmUp,
     BpmDouble, BpmHalf, DeleteA, DeleteB, DeleteC, DeleteD,
-    ClearBpm, Settings, Tuner, Exit, None
+    ClearBpm, Settings, Tuner, Exit, None, ReturnToStart
 };
 enum InputModifier : uint8_t {
     NoModifier = 0, FunctionModifier = 1, L2Modifier = 2, SelectModifier = 4
@@ -71,6 +71,7 @@ inline constexpr InputBinding kInputMap[] = {
     {FunctionModifier, InputButton::A, InputAction::Tuner, "Function + A", "Club Sound Tuner", "Club Sound Tuner"},
     {FunctionModifier, InputButton::Start, InputAction::Settings, "Function + Start", "Settings", "Settings"},
     {SelectModifier, InputButton::Start, InputAction::Exit, "Start + Select (hold 1.5 s)", "Quit", "Quit"},
+    {FunctionModifier, InputButton::Select, InputAction::ReturnToStart, "Function + Select", "Return to first beat", "-"},
 };
 
 inline const InputBinding* findInputBinding(uint8_t modifiers, InputButton button) {

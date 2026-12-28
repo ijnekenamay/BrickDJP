@@ -90,7 +90,8 @@ public:
 
     // timestampMs is the SDL event timestamp. songPosition is the position in
     // the track at the tap, or nullopt when the deck is stopped.
-    Result tap(uint32_t timestampMs, std::optional<int64_t> songPosition) {
+    Result tap(uint32_t timestampMs, std::optional<int64_t> songPosition,
+               bool positionSnapped = false) {
         Result result;
         if (taps_ > 0) {
             const uint32_t gap = timestampMs - lastTimestamp_;  // wraps safely
@@ -106,7 +107,11 @@ public:
         ++taps_;
         if (songPosition) {
             positions_.push_back(static_cast<double>(*songPosition));
-            if (positions_.size() > kTapMaxIntervals) positions_.erase(positions_.begin());
+            snapped_.push_back(positionSnapped);
+            if (positions_.size() > kTapMaxIntervals) {
+                positions_.erase(positions_.begin());
+                snapped_.erase(snapped_.begin());
+            }
         }
         result.intervals = intervals_.size();
         if (!intervals_.empty()) {
@@ -121,6 +126,25 @@ public:
         taps_ = 0;
         intervals_.clear();
         positions_.clear();
+        snapped_.clear();
+    }
+
+    // Beat length from snapped tap positions: when every recent tap was
+    // snapped to a real onset, position differences carry no human
+    // jitter or output-latency error, unlike tap timestamps.
+    bool snappedBeatFrames(double& out) const {
+        if (positions_.size() < 3) return false;
+        for (bool snapped : snapped_) {
+            if (!snapped) return false;
+        }
+        std::vector<double> diffs;
+        for (std::size_t i = 1; i < positions_.size(); ++i) {
+            const double diff = positions_[i] - positions_[i - 1];
+            if (diff > 0.0) diffs.push_back(diff);
+        }
+        if (diffs.size() < 2) return false;
+        out = medianOf(diffs);
+        return out > 0.0;
     }
 
     std::size_t intervalCount() const { return intervals_.size(); }
@@ -145,6 +169,7 @@ private:
     uint32_t lastTimestamp_ = 0;
     std::vector<double> intervals_;
     std::vector<double> positions_;
+    std::vector<bool> snapped_;
 };
 
 // BPM state of the loaded track. app.bpm mirrors `bpm` (0 while unset).
@@ -185,11 +210,18 @@ struct BpmModel {
     // phase comes from the tap positions; stopped taps only set the BPM and
     // put the phase on stoppedPhase (cue point or track start).
     TapTracker::Result tapAt(uint32_t timestampMs, std::optional<int64_t> songPosition,
-                             double tempoPercent, int64_t stoppedPhase) {
+                             double tempoPercent, int64_t stoppedPhase,
+                             bool positionSnapped = false) {
         const bool playing = songPosition.has_value();
-        TapTracker::Result r = tap.tap(timestampMs, songPosition);
+        TapTracker::Result r = tap.tap(timestampMs, songPosition, positionSnapped);
         if (!r.updated) return r;
         double value = playing ? originalBpmFromTap(r.bpm, tempoPercent) : r.bpm;
+        double beatFrames = 0.0;
+        if (playing && tap.snappedBeatFrames(beatFrames)) {
+            // Snapped positions are in track frames, so this is already
+            // the original BPM; no tempo% correction applies.
+            value = kGridSampleRate * 60.0 / beatFrames;
+        }
         if (!(value >= kBpmMin && value <= kBpmMax)) {
             r.updated = false;
             return r;

@@ -46,6 +46,17 @@ public:
         tempo_ = std::clamp(tempo, 0.01, 4.0);
     }
 
+    // Pitch shift independent of tempo (Phase 5 key shift foundation).
+    // Formant compensation keeps vocal character from shifting with
+    // the pitch. Not wired to the UI yet.
+    void setPitchSemitones(double semitones) {
+        pitchSemitones_ = std::clamp(semitones, -12.0, 12.0);
+        stretcher_.setTransposeSemitones(
+            static_cast<float>(pitchSemitones_));
+        stretcher_.setFormantFactor(1.0f, pitchSemitones_ != 0.0);
+    }
+    double pitchSemitones() const { return pitchSemitones_; }
+
     // Source frames of context to decode before a seek target.
     std::size_t contextFrames() const {
         return static_cast<std::size_t>(stretcher_.seekLength());
@@ -203,6 +214,7 @@ private:
 
     signalsmith::stretch::SignalsmithStretch<float> stretcher_{12345};
     double tempo_ = 1.0;
+    double pitchSemitones_ = 0.0;
     std::array<std::vector<float>, 2> input_;
     std::vector<float> output_;
     std::size_t outputHead_ = 0;

@@ -85,6 +85,11 @@ Package the ARM binary with the appropriate PortMaster launcher for device use.
 - WAV decoding uses the vendored, pinned dr_wav revision in `third_party/dr_libs`.
 - MP3 and FLAC use the pinned dr_mp3 and dr_flac decoders from `third_party/dr_libs`.
 - Decode runs on a worker thread and feeds a 30-second, preallocated audio ring buffer.
+- Performance log: every 5 s the decode thread appends one PERF line
+  (decode CPU, render cost per audio second, ring fill minimum,
+  warm-cache time, underruns) to `perf.log` next to the session file.
+  `BRICKDJP_PERF_LOG` overrides the path; `off` disables the file.
+  See `audio-quality-roadmap.md` Phase 0.
 - Cue, hot-cue, and loop targets use predecoded warm regions, including tempo-stretched regions.
 - SDL2_ttf renders UTF-8 titles with the bundled Noto Sans JP font in `assets/fonts`.
 - Play/pause, cue preview, cue-point setting, and eight hot-cue slots.
@@ -242,6 +247,7 @@ saved immediately by atomic replacement.
 | Function + A | Club Sound Tuner | Club Sound Tuner |
 | Function + Start | Settings | Settings |
 | Start + Select (hold 1.5 s) | Quit | Quit |
+| Function + Select | Return to first beat | - |
 
 <!-- input-map:end -->
 

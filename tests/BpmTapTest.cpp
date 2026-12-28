@@ -233,6 +233,31 @@ void testStore() {
 
 } // namespace
 
+void testSnappedTaps() {
+    // Timestamps jitter by tens of ms, but snapped positions sit exactly
+    // on beats of 24000 frames (120 BPM) starting at frame 1000, while
+    // the deck runs at +5%. BPM and phase must come from the positions.
+    BpmModel m;
+    const int jitterMs[] = {0, 35, -28, 42, -15, 20};
+    for (int i = 0; i < 6; ++i) {
+        m.tapAt(1000 + static_cast<uint32_t>(i * 476 + jitterMs[i] + 100),
+                static_cast<int64_t>(1000 + i * 24000), 5.0, 0, true);
+    }
+    check(m.set && near(m.bpm, 120.0, 0.01),
+          "snapped positions give exact BPM despite tap jitter");
+    check(near(static_cast<double>(m.phase), 1000.0, 1.0),
+          "snapped positions give exact phase");
+
+    // One unsnapped tap in the run falls back to timestamp BPM.
+    BpmModel mixed;
+    for (int i = 0; i < 6; ++i) {
+        mixed.tapAt(1000 + static_cast<uint32_t>(i * 500),
+                    static_cast<int64_t>(1000 + i * 24000), 0.0, 0, i != 3);
+    }
+    check(mixed.set && near(mixed.bpm, 120.0, 0.5),
+          "mixed snapped/unsnapped still near 120");
+}
+
 int main() {
     testTapBasics();
     testJitterAndOutlier();
@@ -240,6 +265,7 @@ int main() {
     testTimestampWrap();
     testTempoCorrection();
     testPhase();
+    testSnappedTaps();
     testCorrections();
     testFormat();
     testStore();

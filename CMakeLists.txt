@@ -288,6 +288,10 @@ if(BUILD_TESTING)
     target_include_directories(brickdjp_resampler_test PRIVATE src)
     target_compile_options(brickdjp_resampler_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME brickdjp_resampler COMMAND brickdjp_resampler_test)
+    add_executable(brickdjp_perf_stats_test tests/PerfStatsTest.cpp)
+    target_include_directories(brickdjp_perf_stats_test PRIVATE src)
+    target_compile_options(brickdjp_perf_stats_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME brickdjp_perf_stats COMMAND brickdjp_perf_stats_test)
     add_executable(brickdjp_aiff_test
         tests/AiffDecoderTest.cpp
         src/decode/AiffDecoder.cpp

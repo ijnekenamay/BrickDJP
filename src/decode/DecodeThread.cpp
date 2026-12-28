@@ -1,6 +1,7 @@
 #include "decode/DecodeThread.h"
 
 #include "core/MemoryBudget.h"
+#include "core/PerfStats.h"
 
 #include <SDL.h>
 #include "audio/TimeStretch.h"
@@ -8,6 +9,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -587,6 +590,53 @@ void DecodeThread::run() {
         }
     };
 
+    // Phase 0 measurement: one PERF line every few seconds to SDL_Log
+    // and to perf.log next to the session file (BRICKDJP_PERF_LOG
+    // overrides the path, "off" disables the file).
+    PerfWindow perf;
+    perf.reset(std::chrono::steady_clock::now(), audio_.underrunCount());
+    const auto flushPerf = [&](bool force) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!force && perf.wallSeconds(now) < 5.0) return;
+        if (perf.active()) {
+            PerfContext context;
+            context.masterTempo = activeMasterTempo;
+            context.tempoRate = activeMasterTempo ? activeStretchRate
+                                                  : audio_.tempoRate();
+            context.sourceRate = format.sampleRate;
+            context.ringBlocksNow = audio_.ringAvailableBlocks();
+            context.underrunsNow = audio_.underrunCount();
+            const std::string line = formatPerfLine(perf, context, now);
+            SDL_Log("%s", line.c_str());
+            const char* overridePath = std::getenv("BRICKDJP_PERF_LOG");
+            if (!overridePath || std::strcmp(overridePath, "off") != 0) {
+                std::filesystem::path path;
+                if (overridePath) {
+                    path = overridePath;
+                } else if (const char* stateHome =
+                               std::getenv("XDG_STATE_HOME");
+                           stateHome && *stateHome) {
+                    path = std::filesystem::path(stateHome) / "brickdjp" /
+                           "perf.log";
+                } else if (const char* home = std::getenv("HOME");
+                           home && *home) {
+                    path = std::filesystem::path(home) / ".local" / "state" /
+                           "brickdjp" / "perf.log";
+                } else {
+                    path = "brickdjp-perf.log";
+                }
+                std::error_code ec;
+                std::filesystem::create_directories(path.parent_path(), ec);
+                if (std::FILE* file =
+                        std::fopen(path.string().c_str(), "a")) {
+                    std::fprintf(file, "%s\n", line.c_str());
+                    std::fclose(file);
+                }
+            }
+        }
+        perf.reset(now, audio_.underrunCount());
+    };
+
     while (true) {
         std::optional<LoadRequest> request;
         std::array<uint64_t, kWarmTargetCount> requestedWarmTargets{};
@@ -601,6 +651,9 @@ void DecodeThread::run() {
             requestedWarmTargets = pendingWarmTargets_;
             requestedWarmRevision = warmTargetsRevision_;
         }
+
+        if (decoder) perf.sampleRing(audio_.ringAvailableBlocks());
+        flushPerf(false);
 
         if (requestedWarmRevision != observedWarmRevision) {
             warmTargets = requestedWarmTargets;
@@ -818,11 +871,14 @@ void DecodeThread::run() {
                     if (!audio_.warmRegionWritable(cacheSlot)) continue;
                 }
                 std::string warmError;
-                if (decodeWarmRegion(audio_, activePath, activeTrackGeneration,
+                const auto warmStarted = std::chrono::steady_clock::now();
+                const bool warmOk = decodeWarmRegion(audio_, activePath, activeTrackGeneration,
                                      cacheSlot,
                                      target, format, totalOutputFrames,
                                      audio_.warmCacheKey(), audio_.masterTempoEnabled(),
-                                     audio_.tempoRate(), warmError)) {
+                                     audio_.tempoRate(), warmError);
+                perf.addWarm(std::chrono::steady_clock::now() - warmStarted);
+                if (warmOk) {
                     if (cacheSlot == kWarmTargetCount) {
                         if (overflowWarmOwnerIndex != kWarmTargetCount &&
                             overflowWarmOwnerIndex != i) {
@@ -874,6 +930,7 @@ void DecodeThread::run() {
                 : totalOutputFrames;
             std::size_t filledFrames = 0;
             std::string stretchError;
+            const auto stretchStarted = std::chrono::steady_clock::now();
             const StretchBlockResult result = fillStretchedBlock(
                 *decoder, stream, stretcher, format, audio_.loopIn(), boundary,
                 looping, activeStretchRate, stretchTrimUntil,
@@ -882,6 +939,8 @@ void DecodeThread::run() {
                 stretchDecoderCursor, stretchConverterCursor,
                 stretchSourceEnded, stretchConverterFlushed, stretchFlushed,
                 filledFrames, stretchError);
+            perf.addBusy(std::chrono::steady_clock::now() - stretchStarted,
+                         filledFrames);
             if (audio_.generation() != activeGeneration) continue;
             if (result == StretchBlockResult::Failed) {
                 TrackLoadResult resultInfo{};
@@ -916,6 +975,7 @@ void DecodeThread::run() {
         uint64_t blockStartFrame = outputCursor;
         std::size_t filledFrames = 0;
         std::string decodeError;
+        const auto decodeStarted = std::chrono::steady_clock::now();
         uint32_t blockPasses = 0;
         while (filledFrames < kAudioBlockFrames &&
                audio_.generation() == activeGeneration) {
@@ -1039,6 +1099,8 @@ void DecodeThread::run() {
             }
         }
 
+        perf.addBusy(std::chrono::steady_clock::now() - decodeStarted,
+                     filledFrames);
         if (audio_.generation() != activeGeneration) continue;
         if (!decodeError.empty()) {
             TrackLoadResult result{};
@@ -1085,6 +1147,7 @@ void DecodeThread::run() {
         }
     }
 
+    flushPerf(true);
     releaseStream();
 }
 

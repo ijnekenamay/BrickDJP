@@ -355,6 +355,7 @@ bool loadKeyMap(const std::filesystem::path& path, KeyMap& map) {
         int modifiers = -1;
         int button = -1;
         file >> action >> modifiers >> button;
+        if (!file && file.eof()) break;  // older file: rest stays default
         if (!file || action != static_cast<int>(binding.action) ||
             modifiers < 0 || modifiers > 7 ||
             button < 0 || button >= kInputButtonCount) {
@@ -363,8 +364,9 @@ bool loadKeyMap(const std::filesystem::path& path, KeyMap& map) {
         binding.modifiers = static_cast<uint8_t>(modifiers);
         binding.button = static_cast<InputButton>(button);
     }
+    file.clear();
     file >> std::ws;
-    if (!file || !file.eof() || magic != "BRICKDJP_KEYMAP" || version != 1 ||
+    if (!file.eof() || magic != "BRICKDJP_KEYMAP" || version != 1 ||
         !validKeyMap(loaded)) {
         return false;
     }

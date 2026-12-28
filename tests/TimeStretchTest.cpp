@@ -98,6 +98,49 @@ int main() {
         ok &= check(std::abs(static_cast<double>(cross) - 72000 / 1.05) < 256.0,
                     "step alignment within 256 frames");
     }
+    // Pitch shift: 440 Hz sine up 12 semitones at tempo 1 should
+    // measure about 880 Hz by zero crossings, same length.
+    {
+        brickdjp::TimeStretcher stretcher;
+        stretcher.setTempo(1.0);
+        stretcher.setPitchSemitones(12.0);
+        const std::size_t frames = 96000;
+        std::vector<float> input(frames * 2);
+        for (std::size_t i = 0; i < frames; ++i) {
+            const float value = static_cast<float>(
+                0.5 * std::sin(2.0 * M_PI * 440.0 * i / 48000.0));
+            input[i * 2] = value;
+            input[i * 2 + 1] = value;
+        }
+        std::vector<float> output;
+        std::vector<float> buffer(8192 * 2);
+        for (std::size_t pos = 0; pos < frames; pos += 1024) {
+            const std::size_t chunk = std::min<std::size_t>(1024, frames - pos);
+            stretcher.putSamples(input.data() + pos * 2, chunk);
+            std::size_t received = 0;
+            while ((received = stretcher.receiveSamples(buffer.data(), 8192)) > 0) {
+                output.insert(output.end(), buffer.begin(),
+                              buffer.begin() + static_cast<std::ptrdiff_t>(received * 2));
+            }
+        }
+        stretcher.flush();
+        std::size_t received = 0;
+        while ((received = stretcher.receiveSamples(buffer.data(), 8192)) > 0) {
+            output.insert(output.end(), buffer.begin(),
+                          buffer.begin() + static_cast<std::ptrdiff_t>(received * 2));
+        }
+        ok &= check(output.size() / 2 == frames, "pitch shift keeps length");
+        std::size_t crossings = 0;
+        const std::size_t begin = 24000, end = 72000;
+        for (std::size_t i = begin + 1; i < end && i < output.size() / 2; ++i) {
+            if (output[(i - 1) * 2] <= 0.0f && output[i * 2] > 0.0f) ++crossings;
+        }
+        const double measuredHz =
+            static_cast<double>(crossings) * 48000.0 / (end - begin);
+        std::fprintf(stderr, "pitch +12st measured=%.1f Hz\n", measuredHz);
+        ok &= check(std::abs(measuredHz - 880.0) < 30.0,
+                    "pitch shift +12 semitones doubles frequency");
+    }
     // Short input below the priming latency must still flush cleanly.
     const auto shortOutput = stretch(0.92, 1000);
     ok &= check(!shortOutput.empty(), "short input produces output");
