@@ -152,3 +152,17 @@ Low-risk work done while Phase 0 hardware numbers are pending
 TimeStretcher pitch-shift API with formant compensation (not wired to
 UI), and tools/analyze_perf.py to summarize perf.log against the
 35% render budget.
+
+## Phase 0 baseline (2026-12-28, Trimui Brick Pro, FLAC 44.1 kHz)
+
+- MT OFF: render_pct median 3.3-3.5% at -16/-8/+8/+16%.
+- MT ON: render_pct median 17.2% (-16%), 17.8% (+6%), 18.3% (+16%);
+  transient max 23.4%. Budget 35% leaves about 17 points of headroom,
+  so Phase 1/2 and the Phase 3 transient layer (+10-20% of stretch
+  cost, about +2-4 points) fit.
+- Warm renders cost about 200 ms each MT OFF, about 750 ms each MT ON.
+  Underruns in the log cluster in windows where warm renders and ring
+  refill saturate the decode thread (cpu_wall_pct near 99%, ring
+  empty): steady-state playback is not the bottleneck, seek/warm
+  bursts are. Prioritize warm scheduling (defer/pace warm renders
+  while the ring is low) before heavier DSP.
