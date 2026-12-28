@@ -1,4 +1,5 @@
 #include "ui/Renderer.h"
+#include "ui/RendererInternal.h"
 #include "ui/TextLayout.h"
 
 #include "core/themes.h"
@@ -25,98 +26,18 @@
 #include <vector>
 
 namespace brickdjp {
-namespace {
+namespace ui_internal {
 
 namespace fs = std::filesystem;
 
-struct Color {
-    Uint8 r;
-    Uint8 g;
-    Uint8 b;
-    Uint8 a = 255;
-};
 
-struct UiStyle {
-    std::array<int, 18> fontSizes{{
-        16, 20, 32, 78, 44, 190, 160, 145, 104, 90, 78, 88, 72, 32, 88, 64, 40, 16
-    }};
-    int shadowOffset = 4;
-    int pressedOffset = 2;
-    int ledRadius = 5;
-    int iconSize = 40;
-    int iconTextureSize = 96;
-    Uint8 ledOuterAlpha = 54;
-    Uint8 ledInnerAlpha = 128;
-    int sideMargin = 16;
-    int titleHeight = 104;
-    int bpmPanelY = 110;
-    int bpmPanelHeight = 196;
-    int detailWaveY = 316;
-    int detailWaveHeight = 210;
-    int overviewY = 536;
-    int overviewHeight = 92;
-    int controlsY = 642;
-    int controlsHeight = 116;
-    int controlsGap = 8;
-    int browserRowsY = 142;
-    int browserRowHeight = 82;
-    int browserRowGap = 8;
-    Color background{0, 0, 0};
-    Color hairline{43, 43, 43};
-    Color label{154, 160, 166};
-    Color text{255, 255, 255};
-    Color orange{255, 154, 31};
-    Color red{255, 59, 48};
-    Color buttonTop{43, 43, 43};
-    Color buttonBottom{12, 12, 12};
-    Color buttonPressedTop{28, 28, 28};
-    Color buttonPressedBottom{5, 5, 5};
-    Color buttonBorder{76, 76, 76};
-    Color buttonShadow{0, 0, 0};
-    Color waveformCenter{34, 34, 34};
-    Color ledOff{12, 12, 12};
-    Color ledOffBorder{58, 58, 58};
-    std::array<Color, 8> hotCueColors{{
-        {255, 59, 48}, {255, 154, 31}, {255, 214, 10}, {52, 208, 88},
-        {77, 217, 255}, {61, 123, 255}, {179, 107, 255}, {255, 46, 147}
-    }};
-};
 
-enum class FontRole : std::size_t {
-    Micro,
-    Label,
-    Button,
-    HotCueButton,
-    Track,
-    BpmInteger,
-    BpmIntegerCompact,
-    BpmIntegerSmall,
-    BpmDecimal,
-    BpmDecimalCompact,
-    BpmDecimalSmall,
-    Tempo,
-    TempoCompact,
-    Percent,
-    Time,
-    TimeCompact,
-    Milliseconds,
-    Tab,
-    Count
-};
 
-enum class IconKind {
-    Play,
-    Pause,
-    Loop,
-    BendLeft,
-    BendRight,
-    Folder,
-    Track,
-    Alert,
-    Count
-};
 
-constexpr UiStyle kStyle{};
+
+
+
+
 // Theme-dependent colors; everything else comes from kStyle.
 Color gAccent{255, 154, 31};
 Color gWaveLow{30, 75, 255};
@@ -134,9 +55,6 @@ static_assert(kStyle.fontSizes.size() == static_cast<std::size_t>(FontRole::Coun
 constexpr std::array<const char*, static_cast<std::size_t>(IconKind::Count)> kIconFiles{{
     "play.svg", "pause.svg", "loop.svg", "bend-left.svg", "bend-right.svg",
     "folder.svg", "track.svg", "alert.svg"
-}};
-constexpr std::array<const char*, 4> kTempoRangeLabels{{
-    "±6", "±10", "±16", "WIDE"
 }};
 constexpr std::size_t kTextCacheLimit = 384;
 
@@ -159,12 +77,7 @@ struct TextKeyHash {
     }
 };
 
-struct CachedText {
-    SDL_Texture* texture = nullptr;
-    int width = 0;
-    int height = 0;
-    uint64_t lastUsed = 0;
-};
+
 
 std::unordered_map<TextKey, CachedText, TextKeyHash> gTextCache;
 SDL_Renderer* gCacheRenderer = nullptr;
@@ -461,12 +374,7 @@ void drawIcon(SDL_Renderer* renderer, IconKind kind, int x, int y, int size, Col
     }
 }
 
-struct FontChoice {
-    TTF_Font* font = nullptr;
-    TTF_Font* fallbackFont = nullptr;
-    int cacheRole = 0;
-    bool letterSpaced = false;
-};
+
 
 bool nextUtf8Character(const std::string& text, std::size_t offset,
                        std::size_t& length, uint32_t& codepoint) {
@@ -662,8 +570,6 @@ CachedText* cachedText(AppState& app, const std::string& text, FontChoice font,
     return &inserted.first->second;
 }
 
-enum class TextAlign { Left, Center, Right };
-
 FontRole smallerFontRole(FontRole role) {
     switch (role) {
     case FontRole::HotCueButton: return FontRole::Button;
@@ -687,8 +593,7 @@ FontRole smallerFontRole(FontRole role) {
 }
 
 void drawTextBox(AppState& app, SDL_Rect box, const std::string& value, Color color,
-                 FontRole role, TextAlign alignment = TextAlign::Left,
-                 bool marquee = false) {
+                 FontRole role, TextAlign alignment, bool marquee) {
     if (value.empty() || box.w <= 0 || box.h <= 0) return;
     const auto toLayoutAlignment = [alignment] {
         if (alignment == TextAlign::Center) return ui::HorizontalAlignment::Center;
@@ -1266,7 +1171,7 @@ void drawWaveform(AppState& app, int x, int y, int width, int height, bool overv
 }
 
 int drawButtonBase(SDL_Renderer* renderer, int x, int y, int width, int height,
-                   Color accent, bool active, bool pressed, bool filledActive = false) {
+                   Color accent, bool active, bool pressed, bool filledActive) {
     const int faceY = y + (pressed ? kStyle.pressedOffset : 0);
     if (!pressed) {
         fillRect(renderer, x + kStyle.shadowOffset, faceY + kStyle.shadowOffset,
@@ -1482,609 +1387,6 @@ void drawControlLegend(AppState& app) {
     }
 }
 
-void drawBrowserName(AppState& app, SDL_Rect box, const std::string& value,
-                     Color color, bool selected) {
-    if (value.empty()) return;
-    CachedText* text = cachedText(app, value, fontFor(app, FontRole::Track, value), color);
-    if (!text || text->width <= 0 || text->height <= 0) return;
-    const double scale = std::min(1.0, static_cast<double>(box.h) / text->height);
-    const int sourceWidth = std::min(text->width, std::max(1, static_cast<int>(box.w / scale)));
-    const int maxOffset = text->width - sourceWidth;
-    int offset = 0;
-    if (selected && maxOffset > 0) {
-        const uint32_t travel = static_cast<uint32_t>(maxOffset * 25);
-        const uint32_t cycle = travel * 2 + 1600;
-        const uint32_t phase = SDL_GetTicks() % cycle;
-        if (phase > 800 && phase < 800 + travel) offset = static_cast<int>((phase - 800) / 25);
-        else if (phase >= 800 + travel && phase < 1600 + travel) offset = maxOffset;
-        else if (phase >= 1600 + travel) offset = maxOffset - static_cast<int>((phase - 1600 - travel) / 25);
-    }
-    const SDL_Rect source{offset, 0, sourceWidth, text->height};
-    const int height = std::max(1, static_cast<int>(text->height * scale));
-    const SDL_Rect dest{box.x, box.y + (box.h - height) / 2,
-                        std::max(1, static_cast<int>(sourceWidth * scale)), height};
-    if (SDL_RenderCopy(app.renderer, text->texture, &source, &dest) != 0)
-        SDL_Log("TEXT RENDER COPY FAILED: %s", SDL_GetError());
-}
-
-void drawFilesBrowser(AppState& app) {
-    SDL_Renderer* renderer = app.renderer;
-    setColor(renderer, kStyle.background);
-    SDL_RenderClear(renderer);
-    std::string folder = app.directory.filename().u8string();
-    if (folder.empty()) folder = app.directory.u8string();
-    drawTextBox(app, SDL_Rect{16, 0, 780, kBrowserHeaderHeight},
-                "FILES   " + folder, kStyle.text, FontRole::Label,
-                TextAlign::Left, true);
-    const std::string count = std::to_string(app.entries.empty() ? 0 : app.selected + 1) +
-                              "/" + std::to_string(app.entries.size());
-    drawTextBox(app, SDL_Rect{810, 0, 190, kBrowserHeaderHeight},
-                count, kStyle.label, FontRole::Label, TextAlign::Right);
-    line(renderer, 0, kBrowserHeaderHeight - 1, kWidth - 1, kBrowserHeaderHeight - 1,
-         kStyle.hairline);
-
-    const int visibleRows = browserVisibleRows();
-    for (int row = 0; row < visibleRows; ++row) {
-        const int index = app.browseOffset + row;
-        if (index >= static_cast<int>(app.entries.size())) break;
-        const auto& entry = app.entries[static_cast<std::size_t>(index)];
-        const bool folderEntry = entry.directory;
-        const int y = kBrowserHeaderHeight + kBrowserTabHeight +
-                      row * kBrowserRowHeight;
-        const bool selected = index == app.selected;
-        if (selected) {
-            drawButtonBase(renderer, 12, y, 988, 74,
-                           gAccent, true, false);
-            drawLed(renderer, 32, y + 37, gAccent, true);
-        }
-        const Color color = folderEntry ? gAccent :
-            (selected ? kStyle.text : kStyle.label);
-        drawIcon(renderer, folderEntry ? IconKind::Folder : IconKind::Track,
-                 54, y + 17, 40, folderEntry ? gAccent : kStyle.label);
-        drawBrowserName(app, SDL_Rect{108, y, 700, 74}, entry.name, color, selected);
-        const fs::path entryPath = app.directory / fs::u8path(entry.name);
-        const bool current = !folderEntry && entryPath == app.trackPath;
-        const std::string type = current ? "PLAYING" :
-            (folderEntry ? "FOLDER" :
-             (entry.playlist ? "PLAYLIST" : audioFormatName(entryPath)));
-        drawTextBox(app, SDL_Rect{822, y, 162, 74},
-                    type, folderEntry || entry.playlist || current
-                              ? gAccent : kStyle.label,
-                    FontRole::Label, TextAlign::Right);
-        line(renderer, 12, y + 78, 1000, y + 78, kStyle.hairline);
-    }
-    if (app.entries.empty()) {
-        drawTextBox(app, SDL_Rect{48, 170, 920, 100},
-                    app.browserLoading ? "LOADING" :
-                    (app.error.empty() ? "NO AUDIO FILES OR PLAYLISTS" : app.error),
-                    app.error.empty() ? kStyle.label : kStyle.red,
-                    FontRole::Track, TextAlign::Center);
-    }
-    const int listHeight = visibleRows * kBrowserRowHeight;
-    fillRect(renderer, 1010, kBrowserHeaderHeight + kBrowserTabHeight, 4, listHeight, kStyle.hairline);
-    if (!app.entries.empty()) {
-        const int thumbHeight = std::max(12, static_cast<int>(
-            static_cast<int64_t>(listHeight) * std::min<int>(visibleRows, app.entries.size()) /
-            app.entries.size()));
-        const int maxOffset = std::max(1, static_cast<int>(app.entries.size()) - visibleRows);
-        const int thumbY = kBrowserHeaderHeight + kBrowserTabHeight +
-            (listHeight - thumbHeight) * app.browseOffset / maxOffset;
-        fillRect(renderer, 1009, thumbY, 6, thumbHeight, gAccent);
-    }
-    static constexpr const char* labels[kBrowserGroupCount] = {
-        "1","2","3","4","5","6","7","8","9",
-        "A","B","C","D","E","F","G","H","I","J","K","L","M",
-        "N","O","P","Q","R","S","T","U","V","W","X","Y","Z",
-        "あ","か","さ","た","な","は","ま","や","ら","わ","他"
-    };
-    const int tabTop = kBrowserHeaderHeight;
-    const int currentGroup = app.entries.empty() ? -1 :
-        app.entries[static_cast<std::size_t>(app.selected)].group;
-    std::array<int, kBrowserGroupCount> populatedGroups{};
-    int populatedCount = 0;
-    for (int i = 0; i < kBrowserGroupCount; ++i) {
-        if (app.browserGroupFirst[i] >= 0)
-            populatedGroups[static_cast<std::size_t>(populatedCount++)] = i;
-    }
-    const BrowserTabLayout tabLayout = browserTabLayout(populatedCount);
-    if (tabLayout.rows > 0) {
-        const int tabHeight = kBrowserTabHeight / tabLayout.rows;
-        const FontRole tabFont = tabLayout.rows == 1 ? FontRole::Button
-                                                     : FontRole::Label;
-        for (int tab = 0; tab < populatedCount; ++tab) {
-            const int group = populatedGroups[static_cast<std::size_t>(tab)];
-            const int col = tab % tabLayout.columns;
-            const int x = col * kWidth / tabLayout.columns;
-            const int width = (col + 1) * kWidth / tabLayout.columns - x;
-            const int y = tabTop + (tab / tabLayout.columns) * tabHeight;
-            if (group == currentGroup)
-                fillRect(renderer, x, y, width, tabHeight, gAccent);
-            const Color color = group == currentGroup ? kStyle.background
-                                                      : kStyle.text;
-            drawTextBox(app, SDL_Rect{x, y, width, tabHeight}, labels[group],
-                        color, tabFont, TextAlign::Center);
-        }
-    }
-}
-
-
-void drawListHeader(AppState& app, const std::string& title,
-                    const std::string& count) {
-    setColor(app.renderer, kStyle.background);
-    SDL_RenderClear(app.renderer);
-    drawTextBox(app, SDL_Rect{16, 0, 780, kBrowserHeaderHeight}, title,
-                kStyle.text, FontRole::Label, TextAlign::Left, true);
-    drawTextBox(app, SDL_Rect{810, 0, 190, kBrowserHeaderHeight}, count,
-                kStyle.label, FontRole::Label, TextAlign::Right);
-    line(app.renderer, 0, kBrowserHeaderHeight - 1, kWidth - 1,
-         kBrowserHeaderHeight - 1, kStyle.hairline);
-}
-
-void drawListFooter(AppState& app, const std::string& text) {
-    const int y = kHeight - kBrowserTabHeight;
-    fillRect(app.renderer, 0, y, kWidth, kBrowserTabHeight, kStyle.background);
-    line(app.renderer, 0, y, kWidth - 1, y, kStyle.hairline);
-    drawTextBox(app, SDL_Rect{16, y, 992, kBrowserTabHeight}, text,
-                kStyle.label, FontRole::Label, TextAlign::Center, true);
-}
-
-void drawListRow(AppState& app, int row, const std::string& name,
-                 const std::string& type, bool selected, bool accentName,
-                 bool danger = false) {
-    const int y = kBrowserHeaderHeight + row * kBrowserRowHeight;
-    if (selected) {
-        drawButtonBase(app.renderer, 12, y, 988, 74, gAccent, true, false);
-        drawLed(app.renderer, 32, y + 37, gAccent, true);
-    }
-    const Color color = danger ? kStyle.red :
-        (accentName ? gAccent : (selected ? kStyle.text : kStyle.label));
-    drawIcon(app.renderer, IconKind::Track, 54, y + 17, 40,
-             danger ? kStyle.red : (accentName ? gAccent : kStyle.label));
-    drawBrowserName(app, SDL_Rect{108, y, 700, 74}, name, color, selected);
-    drawTextBox(app, SDL_Rect{822, y, 162, 74}, type,
-                danger ? kStyle.red : (accentName ? gAccent : kStyle.label),
-                FontRole::Label, TextAlign::Right);
-    line(app.renderer, 12, y + 78, 1000, y + 78, kStyle.hairline);
-}
-
-void drawPlaylistList(AppState& app) {
-    const std::string count = std::to_string(
-        app.playlists.empty() ? 0 : app.playlistSelected + 1) + "/" +
-        std::to_string(app.playlists.size());
-    drawListHeader(app, "PLAYLISTS", count);
-    const int rows = browserVisibleRows();
-    for (int row = 0; row < rows; ++row) {
-        const int index = app.playlistOffset + row;
-        if (index >= static_cast<int>(app.playlists.size())) break;
-        const Playlist& playlist = app.playlists[static_cast<std::size_t>(index)];
-        drawListRow(app, row, playlist.name,
-                    std::to_string(playlist.entries.size()) + " TRACKS",
-                    index == app.playlistSelected, true);
-    }
-    if (app.playlists.empty()) {
-        drawTextBox(app, SDL_Rect{48, 170, 920, 100},
-                    app.error.empty() ? "NO PLAYLISTS - PRESS X TO CREATE"
-                                      : app.error,
-                    app.error.empty() ? kStyle.label : kStyle.red,
-                    FontRole::Track, TextAlign::Center, true);
-    }
-    drawListFooter(app, "A OPEN   X NEW   SELECT FILES   B BACK   START CLOSE");
-}
-
-void drawPlaylistTracks(AppState& app) {
-    const auto& entries = app.currentPlaylist.entries;
-    const std::string count = std::to_string(
-        entries.empty() ? 0 : app.playlistTrackSelected + 1) + "/" +
-        std::to_string(entries.size());
-    drawListHeader(app, "PLAYLIST   " + app.currentPlaylist.name, count);
-    const int rows = browserVisibleRows();
-    for (int row = 0; row < rows; ++row) {
-        const int index = app.playlistTrackOffset + row;
-        if (index >= static_cast<int>(entries.size())) break;
-        const PlaylistEntry& entry = entries[static_cast<std::size_t>(index)];
-        std::error_code ec;
-        const bool exists = fs::is_regular_file(entry.path, ec);
-        const bool current = entry.path == app.trackPath;
-        const std::string name = std::to_string(index + 1) + ".  " +
-            (entry.title.empty() ? entry.path.stem().u8string() : entry.title);
-        drawListRow(app, row, name,
-                    current ? "PLAYING" :
-                        (exists ? audioFormatName(entry.path) : "MISSING"),
-                    index == app.playlistTrackSelected,
-                    app.playlistMoveMode && index == app.playlistTrackSelected,
-                    !exists);
-    }
-    if (entries.empty()) {
-        drawTextBox(app, SDL_Rect{48, 170, 920, 100},
-                    "EMPTY PLAYLIST - ADD TRACKS FROM FILES",
-                    kStyle.label, FontRole::Track, TextAlign::Center, true);
-    }
-    if (!app.error.empty()) {
-        drawTextBox(app, SDL_Rect{48, 620, 920, 36}, app.error,
-                    kStyle.red, FontRole::Label, TextAlign::Center, true);
-    }
-    drawListFooter(app, app.playlistMoveMode
-        ? "MOVE MODE: UP/DOWN REORDER   Y DONE   B BACK"
-        : "A LOAD   X REMOVE   Y MOVE   SELECT FILES   B PLAYLISTS");
-}
-
-void drawAddToPlaylist(AppState& app) {
-    const int countValue = static_cast<int>(app.playlists.size()) + 1;
-    drawListHeader(app, "ADD TO PLAYLIST",
-                   std::to_string(app.addPlaylistSelected + 1) + "/" +
-                       std::to_string(countValue));
-    drawTextBox(app, SDL_Rect{48, 52, 920, 36},
-                app.pendingAddTrack.stem().u8string(), gAccent,
-                FontRole::Label, TextAlign::Center, true);
-    const int rows = browserVisibleRows();
-    for (int row = 0; row < rows; ++row) {
-        const int index = app.addPlaylistOffset + row;
-        if (index >= countValue) break;
-        if (index == 0) {
-            drawListRow(app, row, "+ NEW PLAYLIST", "CREATE",
-                        index == app.addPlaylistSelected, true);
-        } else {
-            const Playlist& playlist =
-                app.playlists[static_cast<std::size_t>(index - 1)];
-            drawListRow(app, row, playlist.name,
-                        std::to_string(playlist.entries.size()) + " TRACKS",
-                        index == app.addPlaylistSelected, false);
-        }
-    }
-    drawListFooter(app, "A ADD   B CANCEL");
-}
-
-void drawBrowser(AppState& app) {
-    switch (app.browserMode) {
-        case BrowserMode::Files: drawFilesBrowser(app); break;
-        case BrowserMode::Playlists: drawPlaylistList(app); break;
-        case BrowserMode::PlaylistTracks: drawPlaylistTracks(app); break;
-        case BrowserMode::AddToPlaylist: drawAddToPlaylist(app); break;
-    }
-}
-
-
-std::string formatFrequency(float frequency) {
-    char buffer[32];
-    if (frequency >= 1000.0f)
-        std::snprintf(buffer, sizeof(buffer), "%.2f kHz", frequency / 1000.0f);
-    else
-        std::snprintf(buffer, sizeof(buffer), "%.0f Hz", frequency);
-    return buffer;
-}
-
-std::string formatDb(float value) {
-    char buffer[32];
-    std::snprintf(buffer, sizeof(buffer), "%+.1f dB", value);
-    return buffer;
-}
-
-void drawTuner(AppState& app) {
-    setColor(app.renderer, kStyle.background);
-    SDL_RenderClear(app.renderer);
-    const EqActiveSettings active = activeEqSettings(app.eqSettings);
-    drawTextBox(app, SDL_Rect{16, 0, 560, 56}, "CLUB SOUND TUNER",
-                kStyle.text, FontRole::Track, TextAlign::Left);
-    drawTextBox(app, SDL_Rect{560, 0, 448, 56},
-                std::string(eqPresetName(app.eqSettings.preset)) +
-                    (app.eqSettings.bypass ? "  BYPASS" : "") +
-                    "  OUT " + formatDb(active.overallGainDb),
-                app.eqSettings.bypass ? kStyle.red : gAccent,
-                FontRole::Button, TextAlign::Right);
-    line(app.renderer, 0, 55, kWidth - 1, 55, kStyle.hairline);
-
-    // EQ curve, log frequency 20 Hz..20 kHz, +/-15 dB.
-    constexpr SDL_Rect plot{48, 68, 928, 226};
-    outlineRect(app.renderer, plot.x, plot.y, plot.w, plot.h, kStyle.hairline);
-    for (float db : {-12.0f, -6.0f, 0.0f, 6.0f, 12.0f}) {
-        const int y = plot.y + plot.h / 2 -
-            static_cast<int>(db / 15.0f * (plot.h / 2 - 6));
-        line(app.renderer, plot.x, y, plot.x + plot.w, y,
-             db == 0.0f ? kStyle.label : kStyle.hairline);
-        drawTextBox(app, SDL_Rect{0, y - 12, 44, 24},
-                    std::to_string(static_cast<int>(db)),
-                    kStyle.label, FontRole::Micro, TextAlign::Right);
-    }
-    const std::array<float, 7> gridFreqs{
-        20.0f, 50.0f, 100.0f, 250.0f, 1000.0f, 4000.0f, 20000.0f};
-    for (float frequency : gridFreqs) {
-        const float ratio = std::log(frequency / 20.0f) / std::log(1000.0f);
-        const int x = plot.x + static_cast<int>(ratio * plot.w);
-        line(app.renderer, x, plot.y, x, plot.y + plot.h, kStyle.hairline);
-        drawTextBox(app, SDL_Rect{x - 40, plot.y + plot.h + 2, 80, 22},
-                    frequency >= 1000.0f
-                        ? std::to_string(static_cast<int>(frequency / 1000)) + "k"
-                        : std::to_string(static_cast<int>(frequency)),
-                    kStyle.label, FontRole::Micro, TextAlign::Center);
-    }
-    int previousX = plot.x;
-    int previousY = plot.y + plot.h / 2;
-    for (int i = 0; i <= 160; ++i) {
-        const float ratio = i / 160.0f;
-        const float frequency = 20.0f * std::pow(1000.0f, ratio);
-        const float db = std::clamp(
-            eqResponseDb(active, frequency, 48000.0f), -15.0f, 15.0f);
-        const int x = plot.x + static_cast<int>(ratio * plot.w);
-        const int y = plot.y + plot.h / 2 -
-            static_cast<int>(db / 15.0f * (plot.h / 2 - 6));
-        if (i > 0) {
-            line(app.renderer, previousX, previousY, x, y, gAccent);
-            line(app.renderer, previousX, previousY + 1, x, y + 1, gAccent);
-        }
-        previousX = x;
-        previousY = y;
-    }
-    for (int i = 0; i < 5; ++i) {
-        const EqBand& band = active.bands[static_cast<std::size_t>(i)];
-        const float ratio =
-            std::log(band.frequency / 20.0f) / std::log(1000.0f);
-        const int x = plot.x + static_cast<int>(ratio * plot.w);
-        const float db = std::clamp(
-            eqResponseDb(active, band.frequency, 48000.0f), -15.0f, 15.0f);
-        const int y = plot.y + plot.h / 2 -
-            static_cast<int>(db / 15.0f * (plot.h / 2 - 6));
-        drawDisk(app.renderer, x, y, i == app.tunerSelectedBand ? 9 : 6,
-                 i == app.tunerSelectedBand ? kStyle.text : gAccent);
-        drawTextBox(app, SDL_Rect{x - 20, y - 34, 40, 24},
-                    std::to_string(i + 1), kStyle.text,
-                    FontRole::Label, TextAlign::Center);
-    }
-
-    const std::array<const char*, 5> bandNames{
-        "1 LOW SHELF", "2 PEAK", "3 PEAK", "4 PEAK", "5 HIGH SHELF"};
-    for (int i = 0; i < 5; ++i) {
-        const int x = 16 + i * 198;
-        const bool selected = i == app.tunerSelectedBand;
-        if (selected)
-            drawButtonBase(app.renderer, x, 330, 190, 104, gAccent, true, false);
-        else
-            outlineRect(app.renderer, x, 330, 190, 104, kStyle.hairline);
-        const EqBand& band = active.bands[static_cast<std::size_t>(i)];
-        drawTextBox(app, SDL_Rect{x + 8, 334, 174, 28}, bandNames[i],
-                    selected ? kStyle.text : kStyle.label,
-                    FontRole::Label, TextAlign::Center, true);
-        drawTextBox(app, SDL_Rect{x + 8, 362, 174, 34},
-                    formatFrequency(band.frequency),
-                    selected ? gAccent : kStyle.text,
-                    FontRole::Button, TextAlign::Center);
-        char detail[64];
-        std::snprintf(detail, sizeof(detail), "%+.1f dB  Q %.2f",
-                      band.gainDb, band.q);
-        drawTextBox(app, SDL_Rect{x + 8, 398, 174, 30}, detail,
-                    kStyle.label, FontRole::Label, TextAlign::Center);
-    }
-
-    const bool lowSine = app.testSignalUiActive &&
-        (app.testSignal.type == TestSignalType::Sine ||
-         app.testSignal.type == TestSignalType::Sweep) &&
-        app.audio.testSignalFrequency() < 60.0f;
-    std::string testLine = std::string("TEST  ") +
-        testSignalTypeName(app.testSignal.type) + "  " +
-        testSignalChannelName(app.testSignal.channel);
-    char level[64];
-    std::snprintf(level, sizeof(level), "  %.1f dBFS", app.testSignal.levelDb);
-    testLine += level;
-    if (app.testSignal.type == TestSignalType::Sine)
-        testLine += "  " + formatFrequency(app.testSignal.sineFrequency);
-    if (app.testSignal.type == TestSignalType::Sweep) {
-        char sweep[64];
-        std::snprintf(sweep, sizeof(sweep), "  %.0f SEC  NOW %s",
-                      app.testSignal.sweepSeconds,
-                      formatFrequency(app.audio.testSignalFrequency()).c_str());
-        testLine += sweep;
-    }
-    if (app.testSignalUiActive) {
-        char remain[48];
-        std::snprintf(remain, sizeof(remain), "  %.0f SEC LEFT",
-                      app.audio.testSignalRemainingSeconds());
-        testLine += remain;
-    }
-    drawTextBox(app, SDL_Rect{16, 448, 992, 42}, testLine,
-                app.testSignalUiActive ? gAccent : kStyle.text,
-                FontRole::Button, TextAlign::Center, true);
-    drawTextBox(app, SDL_Rect{16, 492, 992, 36},
-                lowSine ? "CAUTION: LOW FREQUENCY - WATCH SPEAKER EXCURSION"
-                        : app.tunerMessage,
-                lowSine ? kStyle.red : kStyle.label,
-                FontRole::Label, TextAlign::Center, true);
-
-    // Output meter and limiter indication.
-    drawTextBox(app, SDL_Rect{16, 536, 120, 32}, "OUTPUT",
-                kStyle.label, FontRole::Label, TextAlign::Left);
-    outlineRect(app.renderer, 140, 542, 620, 20, kStyle.hairline);
-    const int meterWidth = static_cast<int>(
-        618 * std::clamp(app.audio.outputPeak(), 0.0f, 1.0f));
-    fillRect(app.renderer, 141, 543, meterWidth, 18,
-             app.audio.outputPeak() > 0.89f ? kStyle.red : gAccent);
-    char limiter[64];
-    std::snprintf(limiter, sizeof(limiter), "LIMITER %.1f dB",
-                  app.audio.limiterReductionDb());
-    drawTextBox(app, SDL_Rect{776, 536, 232, 32}, limiter,
-                app.audio.limiterReductionDb() > 0.1f ? kStyle.red
-                                                       : kStyle.label,
-                FontRole::Label, TextAlign::Right);
-
-    drawTextBox(app, SDL_Rect{8, 584, 1008, 34},
-                "L1/R1 BAND   UP/DOWN GAIN   LEFT/RIGHT FREQ   FN+LEFT/RIGHT Q   FN+UP/DOWN OUTPUT",
-                kStyle.label, FontRole::Label, TextAlign::Center, true);
-    drawTextBox(app, SDL_Rect{8, 620, 1008, 34},
-                "A TEST START/STOP   X TYPE   Y CHANNEL   R-STICK LEVEL/FREQ   L2/R2 PRESET",
-                kStyle.label, FontRole::Label, TextAlign::Center, true);
-    drawTextBox(app, SDL_Rect{8, 656, 1008, 34},
-                "SELECT BYPASS   FN+B HOLD RESET BAND   B BACK",
-                kStyle.label, FontRole::Label, TextAlign::Center, true);
-}
-
-void drawSettings(AppState& app) {
-    setColor(app.renderer, kStyle.background);
-    SDL_RenderClear(app.renderer);
-    drawTextBox(app, SDL_Rect{16, 0, 780, 64},
-                app.settingsPage == SettingsPage::KeyMap ? "KEY MAP"
-                                                         : "SETTINGS",
-                kStyle.text, FontRole::Track, TextAlign::Left);
-    drawTextBox(app, SDL_Rect{810, 0, 190, 64}, "B BACK",
-                kStyle.label, FontRole::Label, TextAlign::Right);
-    line(app.renderer, 0, 63, kWidth - 1, 63, kStyle.hairline);
-
-    if (app.settingsPage == SettingsPage::KeyMap) {
-        std::vector<const KeyBinding*> rows;
-        for (const auto& binding : app.keyMap)
-            if (keyActionRemappable(binding.action)) rows.push_back(&binding);
-        const int rowCount = static_cast<int>(rows.size()) + 1;
-        const int offset = std::clamp(app.keyMapOffset, 0,
-                                      std::max(0, rowCount - 8));
-        for (int visible = 0; visible < 8; ++visible) {
-            const int row = offset + visible;
-            if (row >= rowCount) break;
-            const int y = 68 + visible * 78;
-            const bool selected = row == app.keyMapSelected;
-            const bool resetRow = row == rowCount - 1;
-            if (selected) {
-                drawButtonBase(app.renderer, 12, y, 988, 70, gAccent, true,
-                               false);
-                drawLed(app.renderer, 32, y + 35, gAccent, true);
-            }
-            const std::string name = resetRow
-                ? "RESET DEFAULTS"
-                : inputActionName(rows[static_cast<std::size_t>(row)]->action);
-            std::string value = resetRow
-                ? "A"
-                : keyBindingLabel(*rows[static_cast<std::size_t>(row)]);
-            if (selected && app.keyMapListening) value = "PRESS BUTTON...";
-            drawTextBox(app, SDL_Rect{64, y, 560, 70}, name,
-                        resetRow ? kStyle.red
-                                 : (selected ? kStyle.text : kStyle.label),
-                        FontRole::Button, TextAlign::Left, true);
-            drawTextBox(app, SDL_Rect{640, y, 330, 70}, value,
-                        selected ? gAccent : kStyle.label,
-                        FontRole::Button, TextAlign::Right, true);
-            line(app.renderer, 12, y + 74, 1000, y + 74, kStyle.hairline);
-        }
-        if (!app.keyMapMessage.empty()) {
-            drawTextBox(app, SDL_Rect{16, 656, 992, 34}, app.keyMapMessage,
-                        gAccent, FontRole::Label, TextAlign::Center, true);
-        }
-        drawListFooter(app, app.keyMapListening
-            ? "PRESS BUTTON / R-STICK / L2 / R2   FN+START CANCEL"
-            : "A REMAP   Y RESET ONE   L1/R1 PAGE   B BACK");
-        return;
-    }
-    if (app.settingsPage == SettingsPage::Help) {
-        const std::array<const char*, 9> lines{{
-            "START: BROWSER",
-            "FUNCTION + START: SETTINGS   FUNCTION + A: TUNER",
-            "BROWSER SELECT: FILES / PLAYLISTS",
-            "FILES X: ADD TRACK TO PLAYLIST",
-            "PLAYLIST X: CREATE / REMOVE",
-            "PLAYLIST Y: MOVE TRACK",
-            "L2 + A/B/X/Y: HOT CUE A-H",
-            "SETTINGS > KEY MAP: REMAP DECK CONTROLS",
-            "START + SELECT HOLD: QUIT",
-        }};
-        for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
-            drawTextBox(app, SDL_Rect{64, 92 + i * 62, 896, 54}, lines[i],
-                        i % 2 ? kStyle.label : kStyle.text,
-                        FontRole::Button, TextAlign::Left, true);
-        }
-        drawListFooter(app, "B BACK TO SETTINGS");
-        return;
-    }
-    if (app.settingsPage == SettingsPage::About) {
-        drawTextBox(app, SDL_Rect{64, 120, 896, 90}, "BrickDJP",
-                    gAccent, FontRole::Time, TextAlign::Center);
-        drawTextBox(app, SDL_Rect{64, 230, 896, 54}, "VERSION 0.1.0",
-                    kStyle.text, FontRole::Button, TextAlign::Center);
-        drawTextBox(app, SDL_Rect{64, 310, 896, 54},
-                    "SINGLE-DECK DJ PLAYER FOR TRIMUI BRICK PRO",
-                    kStyle.label, FontRole::Button, TextAlign::Center, true);
-        drawTextBox(app, SDL_Rect{64, 390, 896, 54},
-                    "WAV / AIFF / MP3 / FLAC / M4A / AAC",
-                    kStyle.label, FontRole::Button, TextAlign::Center);
-        drawTextBox(app, SDL_Rect{64, 470, 896, 54},
-                    "PLAYLISTS: music/playlists/*.m3u8",
-                    kStyle.label, FontRole::Button, TextAlign::Center, true);
-        drawListFooter(app, "B BACK TO SETTINGS");
-        return;
-    }
-
-    const std::array<std::string, 12> names{{
-        "Playlists", "Club Sound Tuner", "Key Map", "Theme", "Tempo Range",
-        "Quantize", "Master Tempo", "Controls / Help", "About",
-        "Multi-Res Stretch", "DAC Keep Alive", "Quit",
-    }};
-    const std::array<std::string, 12> values{{
-        "OPEN",
-        eqPresetName(app.eqSettings.preset),
-        "OPEN",
-        kThemes[wrapThemeIndex(app.themeIndex)].name,
-        kTempoRangeLabels[static_cast<std::size_t>(std::clamp(
-            app.tempoRangeIndex, 0,
-            static_cast<int>(kTempoRangeLabels.size()) - 1))],
-        app.quantize ? "ON" : "OFF",
-        app.masterTempo ? "ON" : "OFF",
-        "OPEN", "OPEN", app.multiResStretch ? "ON" : "OFF",
-        app.dacKeepAlive == 0 ? "OFF" : app.dacKeepAlive == 1 ? "LOW" : "HIGH", "HOLD A",
-    }};
-    constexpr int kVisibleSettings = 8;
-    constexpr int kSettingsRowHeight = 78;
-    const int settingsOffset = std::clamp(
-        app.settingsSelected - kVisibleSettings / 2, 0,
-        std::max(0, static_cast<int>(names.size()) - kVisibleSettings));
-    for (int visible = 0; visible < kVisibleSettings; ++visible) {
-        const int i = settingsOffset + visible;
-        if (i >= static_cast<int>(names.size())) break;
-        const int y = 68 + visible * kSettingsRowHeight;
-        const bool selected = i == app.settingsSelected;
-        if (selected) {
-            drawButtonBase(app.renderer, 12, y, 988, 70, gAccent, true, false);
-            drawLed(app.renderer, 32, y + 35, gAccent, true);
-        }
-        const Color nameColor = i == 11 ? kStyle.red :
-            (selected ? kStyle.text : kStyle.label);
-        drawTextBox(app, SDL_Rect{64, y, 560, 70}, names[i], nameColor,
-                    FontRole::Track, TextAlign::Left, true);
-        drawTextBox(app, SDL_Rect{640, y, 330, 70}, values[i],
-                    selected ? gAccent : kStyle.label,
-                    FontRole::Track, TextAlign::Right, true);
-        line(app.renderer, 12, y + 74, 1000, y + 74, kStyle.hairline);
-        if (i == 11 && app.quitHolding) {
-            const uint32_t elapsed = SDL_GetTicks() - app.quitHoldStartMs;
-            const int width = static_cast<int>(
-                988 * std::min<uint32_t>(elapsed, 1000U) / 1000U);
-            fillRect(app.renderer, 12, y + 62, width, 6, kStyle.red);
-        }
-    }
-    if (settingsOffset > 0)
-        drawTextBox(app, SDL_Rect{960, 64, 48, 36}, "^", gAccent,
-                    FontRole::Track, TextAlign::Center);
-    if (settingsOffset + kVisibleSettings <
-        static_cast<int>(names.size()))
-        drawTextBox(app, SDL_Rect{960, 660, 48, 36}, "v", gAccent,
-                    FontRole::Track, TextAlign::Center);
-    drawListFooter(app, "UP/DOWN SELECT   LEFT/RIGHT CHANGE   A OPEN   B BACK");
-}
-
-void drawNoticeOverlay(AppState& app, const char* title, const std::string& body) {
-    constexpr SDL_Rect kPanel{32, 300, 960, 168};
-    fillRect(app.renderer, kPanel.x, kPanel.y, kPanel.w, kPanel.h, kStyle.background);
-    outlineRect(app.renderer, kPanel.x, kPanel.y, kPanel.w, kPanel.h, gAccent);
-    drawTextBox(app, SDL_Rect{kPanel.x + 16, kPanel.y + 8, kPanel.w - 32, 28},
-                title, kStyle.label, FontRole::Label, TextAlign::Center);
-    drawTextBox(app, SDL_Rect{kPanel.x + 16, kPanel.y + 40, kPanel.w - 32, kPanel.h - 56},
-                body, gAccent, FontRole::Time, TextAlign::Center);
-}
-
-void drawThemeOverlay(AppState& app) {
-    constexpr SDL_Rect kPanel{32, 300, 960, 168};
-    fillRect(app.renderer, kPanel.x, kPanel.y, kPanel.w, kPanel.h, kStyle.background);
-    outlineRect(app.renderer, kPanel.x, kPanel.y, kPanel.w, kPanel.h, gAccent);
-    drawTextBox(app, SDL_Rect{kPanel.x + 16, kPanel.y + 8, kPanel.w - 32, 28},
-                "THEME", kStyle.label, FontRole::Label, TextAlign::Center);
-    drawTextBox(app, SDL_Rect{kPanel.x + 16, kPanel.y + 40, kPanel.w - 32, kPanel.h - 56},
-                kThemes[wrapThemeIndex(app.themeIndex)].name, gAccent,
-                FontRole::Time, TextAlign::Center);
-}
-
 std::vector<fs::path> fontCandidates(const std::string& filename,
                                      bool includeOverride = false) {
     std::vector<fs::path> candidates;
@@ -2162,9 +1464,10 @@ bool openFonts(AppState& app, std::string& error) {
     return true;
 }
 
-} // namespace
+} // namespace ui_internal
 
 bool initializeUi(AppState& app, std::string& error) {
+    using namespace ui_internal;
     if (!openFonts(app, error)) return false;
     if (SDL_SetRenderDrawBlendMode(app.renderer, SDL_BLENDMODE_BLEND) != 0) {
         error = std::string("RENDER BLEND MODE FAILED: ") + SDL_GetError();
@@ -2180,6 +1483,7 @@ bool initializeUi(AppState& app, std::string& error) {
 }
 
 void shutdownUi(AppState& app) {
+    using namespace ui_internal;
     for (auto& item : gTextCache) SDL_DestroyTexture(item.second.texture);
     gTextCache.clear();
     gCacheRenderer = nullptr;
@@ -2202,6 +1506,7 @@ void shutdownUi(AppState& app) {
 }
 
 void renderFrame(AppState& app, bool present) {
+    using namespace ui_internal;
     if (gCacheRenderer != app.renderer) {
         for (auto& item : gTextCache) SDL_DestroyTexture(item.second.texture);
         gTextCache.clear();

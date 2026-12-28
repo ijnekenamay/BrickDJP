@@ -60,7 +60,7 @@ add_executable(brickdjp
     src/decode/WavDecoder.cpp
     src/input/Input.cpp
     src/main.cpp
-    src/ui/Renderer.cpp
+    src/ui/Renderer.cpp src/ui/RendererScreens.cpp
 )
 target_include_directories(brickdjp PRIVATE src third_party/dr_libs)
 find_package(SDL2 CONFIG QUIET)
@@ -123,7 +123,7 @@ if(BUILD_TESTING)
         src/decode/M4aDecoder.cpp
         src/decode/AiffDecoder.cpp
         src/decode/WavDecoder.cpp
-        src/ui/Renderer.cpp
+        src/ui/Renderer.cpp src/ui/RendererScreens.cpp
     )
     target_include_directories(brickdjp_ui_capture PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_ui_capture PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
@@ -398,7 +398,7 @@ if(BUILD_TESTING)
         ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads)
     add_test(NAME brickdjp_audio_boundary COMMAND brickdjp_audio_boundary_test)
     add_executable(brickdjp_browser_test tests/BrowserTest.cpp
-        src/ui/Renderer.cpp ${BRICKDJP_INPUT_TEST_SOURCES})
+        src/ui/Renderer.cpp src/ui/RendererScreens.cpp ${BRICKDJP_INPUT_TEST_SOURCES})
     target_include_directories(brickdjp_browser_test PRIVATE src third_party/dr_libs)
     target_link_libraries(brickdjp_browser_test PRIVATE ${BRICKDJP_SDL2_MAIN_TARGET}
         ${BRICKDJP_SDL2_TARGET} ${BRICKDJP_SDL2_TTF_TARGET} Threads::Threads)
