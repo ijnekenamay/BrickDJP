@@ -444,9 +444,9 @@ void AudioEngine::processOutput32(const int16_t* input, int32_t* output,
                 ? static_cast<int>((state >> 16) & 0x03U) - 2
                 : static_cast<int>((state >> 16) & 0x0fU) - 8;
             const int64_t mixed = static_cast<int64_t>(output[i]) +
-                                  static_cast<int64_t>(noise16) * 256;
-            output[i] = static_cast<int32_t>(
-                std::clamp<int64_t>(mixed, -8388608, 8388607));
+                                  static_cast<int64_t>(noise16) * 65536;
+            output[i] = static_cast<int32_t>(std::clamp<int64_t>(
+                mixed, -2147483648LL, 2147483647LL));
         }
     }
     finishOutput();

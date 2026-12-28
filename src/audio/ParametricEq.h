@@ -205,17 +205,20 @@ public:
     void process(int16_t* samples, std::size_t frames) noexcept {
         processImpl(samples, samples, frames, 32767.0f);
     }
-    // 24-bit output path: int16 in, int32 out (24-bit in 32-bit container),
-    // TPDF dither matched to 24-bit quantization.
+    // 24-bit output path: int16 in, int32 out at full 32-bit scale
+    // (SDL S32 expects full-range values; 24-bit magnitude would be
+    // 48 dB too quiet). TPDF dither matched to 24-bit quantization.
     void processTo32(const int16_t* input, int32_t* output,
                      std::size_t frames) noexcept {
-        processImpl(input, output, frames, 8388607.0f);
+        processImpl(input, output, frames, 2147483392.0f, 8388607.0f);
     }
 
 private:
     template <typename Out>
     void processImpl(const int16_t* samples, Out* output,
-                     std::size_t frames, float outScale) noexcept {
+                     std::size_t frames, float outScale,
+                     float ditherScale = 0.0f) noexcept {
+        if (ditherScale == 0.0f) ditherScale = outScale;
         if (!samples || !output) return;
         float blockPeak = 0.0f;
         float blockReduction = 0.0f;
@@ -284,7 +287,7 @@ private:
                 // the keep-alive noise floor remain predictable.
                 float dither = 0.0f;
                 if (limited != 0.0f) {
-                    dither = (nextRandom() + nextRandom() - 1.0f) / outScale;
+                    dither = (nextRandom() + nextRandom() - 1.0f) / ditherScale;
                 }
                 output[frame * 2 + channel] = static_cast<Out>(
                     std::clamp(std::round((limited + dither) * outScale),
