@@ -916,8 +916,6 @@ void drawTempo(AppState& app, SDL_Rect box, double tempoPercent) {
     for (FontRole candidate : {FontRole::Tempo, FontRole::TempoCompact, FontRole::Button}) {
         const FontChoice candidateFont = fontFor(app, candidate, value);
         const NumericMeasure candidateMeasure = measureNumeric(candidateFont.font, value);
-        const int lineHeight = std::max(numericLineHeight(candidateFont.font),
-                                        numericLineHeight(unitFont.font));
         if (candidateMeasure.width + 5 + unitWidth <= box.w) {
             role = candidate;
             font = candidateFont;

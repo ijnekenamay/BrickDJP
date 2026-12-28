@@ -239,6 +239,10 @@ inline const char* inputActionName(InputAction action) {
         case InputAction::DeleteB: return "DELETE HOT CUE B / F";
         case InputAction::DeleteC: return "DELETE HOT CUE C / G";
         case InputAction::DeleteD: return "DELETE HOT CUE D / H";
+        case InputAction::ReturnToStart: return "RETURN TO FIRST BEAT";
+        case InputAction::KeyDown: return "KEY SHIFT -1";
+        case InputAction::KeyUp: return "KEY SHIFT +1";
+        case InputAction::KeyReset: return "KEY SHIFT RESET";
         case InputAction::ClearBpm: return "CLEAR BPM (HOLD)";
         case InputAction::Settings: return "SETTINGS";
         case InputAction::Tuner: return "CLUB SOUND TUNER";

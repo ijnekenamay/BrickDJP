@@ -32,7 +32,7 @@ bool AudioEngine::open(std::string& error) {
     // SDL reports the real format when format change is allowed.
     desired.format = AUDIO_S32SYS;
     desired.channels = kChannels;
-    requestedSamples_ = 128;
+    requestedSamples_ = 256;
     desired.samples = requestedSamples_;
     desired.callback = &AudioEngine::audioCallback;
     desired.userdata = this;
@@ -325,13 +325,13 @@ bool AudioEngine::adaptBufferAfterUnderrun(std::string& error) {
             expected, true, std::memory_order_acq_rel)) {
         return true;
     }
-    if (!device_ || requestedSamples_ >= 256) return true;
+    if (!device_ || requestedSamples_ >= 512) return true;
 
     SDL_AudioSpec desired{};
     desired.freq = kAudioRate;
     desired.format = output32_ ? AUDIO_S32SYS : AUDIO_S16SYS;
     desired.channels = kChannels;
-    desired.samples = 256;
+    desired.samples = 512;
     desired.callback = &AudioEngine::audioCallback;
     desired.userdata = this;
     const SDL_AudioDeviceID previous = device_;
@@ -345,7 +345,7 @@ bool AudioEngine::adaptBufferAfterUnderrun(std::string& error) {
     }
 
     device_ = replacement;
-    requestedSamples_ = 256;
+    requestedSamples_ = 512;
     audioThreadPriorityAttempted_.store(false, std::memory_order_relaxed);
     audioThreadPriorityResultReady_.store(false, std::memory_order_relaxed);
     audioThreadPriorityEnabled_.store(false, std::memory_order_relaxed);
