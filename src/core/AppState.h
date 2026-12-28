@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -53,6 +54,10 @@ struct AppState {
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_GameController* controller = nullptr;
+    // Set by main: pumps SDL input. The renderer calls it between
+    // draw sections so a slow software frame (80 ms on device) does
+    // not delay button handling.
+    std::function<void()> inputPump;
     std::array<TTF_Font*, 18> fonts{};
     std::array<TTF_Font*, 18> lightFonts{};
     std::array<TTF_Font*, 18> fallbackFonts{};

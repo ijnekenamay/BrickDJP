@@ -1081,7 +1081,7 @@ void drawWaveBand(SDL_Renderer* renderer, const std::vector<WavePoint>& points,
             drawColumns(overview && !previousPlayed
                 ? dimColor(baseColor, 0.45f) : baseColor);
         }
-        columns.push_back({x + column, centerY - halfHeight, 1, 2 * halfHeight + 1});
+        columns.push_back({x + column, centerY - halfHeight, 2, 2 * halfHeight + 1});
         previousPlayed = played;
     }
     drawColumns(overview && !previousPlayed ? dimColor(baseColor, 0.45f) : baseColor);
@@ -1095,9 +1095,9 @@ void drawDetailBand(SDL_Renderer* renderer, const std::vector<DetailPoint>& poin
     const double windowLeft = static_cast<double>(position) - windowFrames / 2.0;
     std::vector<SDL_Rect> columns;
     columns.reserve(static_cast<std::size_t>(width));
-    for (int column = 0; column < width; ++column) {
+    for (int column = 0; column < width; column += 2) {
         const double leftFrame = windowLeft + windowFrames * column / width;
-        const double rightFrame = leftFrame + windowFrames / width;
+        const double rightFrame = leftFrame + windowFrames * 2 / width;
         if (rightFrame < 0.0) continue;
         const std::size_t first = static_cast<std::size_t>(
             std::max(0.0, leftFrame) / framesPerPoint);
@@ -1332,6 +1332,10 @@ void drawBadge(AppState& app, SDL_Rect box, const std::string& label,
                 label, text, FontRole::Button, TextAlign::Center);
 }
 
+void pumpInput(AppState& app) {
+    if (app.inputPump) app.inputPump();
+}
+
 void drawDeck(AppState& app) {
     SDL_Renderer* renderer = app.renderer;
     setColor(renderer, kStyle.background);
@@ -1399,9 +1403,12 @@ void drawDeck(AppState& app) {
          kWidth - 1, kStyle.bpmPanelY + kStyle.bpmPanelHeight + 3,
          kStyle.hairline);
 
+    pumpInput(app);
     drawWaveform(app, 0, kStyle.detailWaveY, kWidth, kStyle.detailWaveHeight, false);
+    pumpInput(app);
     line(renderer, 0, 530, kWidth - 1, 530, kStyle.hairline);
     drawWaveform(app, 0, kStyle.overviewY, kWidth, kStyle.overviewHeight, true);
+    pumpInput(app);
     line(renderer, 0, 632, kWidth - 1, 632, kStyle.hairline);
 
     const bool loopActive = app.audio.loopActive();

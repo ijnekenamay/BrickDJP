@@ -363,7 +363,8 @@ int main(int argc, char** argv) {
             app.running = false;
         }
     };
-    pumpEvents();
+    app.inputPump = pumpEvents;
+    Uint32 lastRenderMs = 0;
     while (app.running) {
         const Uint32 frameStarted = SDL_GetTicks();
         pumpEvents();
@@ -475,7 +476,14 @@ int main(int argc, char** argv) {
         }
 
         brickdjp::updateInputRepeat(app, SDL_GetTicks());
-        brickdjp::renderFrame(app);
+        // Cap rendering at about 30 fps; between renders, loop back
+        // to pump input every few ms instead of blocking on draw.
+        if (SDL_GetTicks() - lastRenderMs >= 33U) {
+            lastRenderMs = SDL_GetTicks();
+            brickdjp::renderFrame(app);
+        } else {
+            SDL_Delay(2);
+        }
         pumpEvents();
         {
             const Uint32 frameMs = SDL_GetTicks() - frameStarted;
