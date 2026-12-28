@@ -38,7 +38,7 @@ struct Color {
 
 struct UiStyle {
     std::array<int, 18> fontSizes{{
-        16, 20, 32, 78, 44, 190, 160, 145, 104, 90, 78, 112, 88, 40, 88, 64, 40, 16
+        16, 20, 32, 78, 44, 190, 160, 145, 104, 90, 78, 150, 112, 40, 88, 64, 40, 16
     }};
     int shadowOffset = 4;
     int pressedOffset = 2;
@@ -918,7 +918,7 @@ void drawTempo(AppState& app, SDL_Rect box, double tempoPercent) {
         const NumericMeasure candidateMeasure = measureNumeric(candidateFont.font, value);
         const int lineHeight = std::max(numericLineHeight(candidateFont.font),
                                         numericLineHeight(unitFont.font));
-        if (candidateMeasure.width + 5 + unitWidth <= box.w && lineHeight <= box.h) {
+        if (candidateMeasure.width + 5 + unitWidth <= box.w) {
             role = candidate;
             font = candidateFont;
             measure = candidateMeasure;
@@ -931,7 +931,8 @@ void drawTempo(AppState& app, SDL_Rect box, double tempoPercent) {
     const Color color = tempoPercent == 0.0 ? kStyle.text : gAccent;
     drawNumericRun(app, SDL_Rect{x, box.y, measure.width, box.h},
                    baseline, value, role, color);
-    drawTextAtBaseline(app, box, x + measure.width + 5, baseline, "%",
+    drawTextAtBaseline(app, SDL_Rect{box.x, box.y - 40, box.w, box.h + 80},
+                       x + measure.width + 5, baseline, "%",
                        FontRole::Percent, kStyle.label);
 }
 
@@ -1368,7 +1369,7 @@ void drawDeck(AppState& app) {
          kStyle.bpmPanelY + kStyle.bpmPanelHeight - 1, kStyle.hairline);
     drawTextBox(app, SDL_Rect{448, 106, 540, 26}, "TEMPO",
                 kStyle.text, FontRole::Label);
-    drawTempo(app, SDL_Rect{448, 112, 540, 108}, app.tempoPercent);
+    drawTempo(app, SDL_Rect{448, 96, 540, 108}, app.tempoPercent);
     const std::string range = std::string("RANGE ") + kTempoRangeLabels[static_cast<std::size_t>(
         std::clamp(app.tempoRangeIndex, 0, static_cast<int>(kTempoRangeLabels.size()) - 1))];
     constexpr int kChipY = 222;
