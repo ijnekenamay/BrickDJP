@@ -1,6 +1,6 @@
 # 実機テスト チェックリスト（まとめて1回分）
 
-対象 zip: BrickDJP.zip（Phase 1 polyphase SRC + Phase 2 連続テンポ + Phase 3 トランジェント層入り）
+対象 zip: BrickDJP.zip（Phase 1〜5 + UI修正入り）
 
 ## 1. Phase 1 SRC の CPU
 - 44.1kHz FLAC、MT ON +8% / -8% で各30秒再生
@@ -29,3 +29,10 @@
 - `brickdjp/conf/brickdjp/perf.log`
 - `brickdjp/log.txt`
 - 上記各項目の体感（OK / NG + 一言）
+
+## 5. Phase 4 / 5 と UI
+- Settings → Multi-Res Stretch ON で MT ON ±16%: 低音のうねりが減るか、render_pct が予算内か（ホスト計測ではストレッチCPU +60%）
+- Function+右スティック左右でキーシフト ±1〜6半音、Function+R3でリセット（MT ON時）
+- REMAIN（赤）/ ELAPSED（アクセント色）の区別が付くか
+- TEMPO下のステータスチップが読みやすいか
+- 未設定ホットキューが暗く、設定済みだけ色付くか

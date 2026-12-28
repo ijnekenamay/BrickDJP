@@ -93,6 +93,7 @@ struct AppState {
     double bpm = 0.0;
     double originalBpm = 0.0;
     double tempoPercent = 0.0;
+    int keyShiftSemitones = 0;
     float bend = 0.0f;
     int tempoRangeIndex = 0;
     int themeIndex = 0;
@@ -164,6 +165,7 @@ struct AppState {
     bool keyMapL2Down = false;
     bool keyMapL2Used = false;
     std::string keyMapMessage;
+    bool multiResStretch = false;
     int dacKeepAlive = 0;  // 0 off, 1 low, 2 high
     bool dacKeepAliveDirty = false;
     bool quitHolding = false;

@@ -511,7 +511,7 @@ void loadPlaylistTrack(AppState& app) {
     }
 }
 
-constexpr int kSettingsItemCount = 11;
+constexpr int kSettingsItemCount = 12;
 constexpr int kKeyMapVisibleRows = 10;
 
 
@@ -737,6 +737,13 @@ void settingsAdjust(AppState& app, int direction) {
             break;
         case 6: toggleMasterTempo(app); break;
         case 9:
+            app.multiResStretch = !app.multiResStretch;
+            app.audio.setMultiResStretch(app.multiResStretch);
+            app.status = app.multiResStretch
+                ? "MULTI-RES STRETCH ON (CPU+)"
+                : "MULTI-RES STRETCH OFF";
+            break;
+        case 10:
             app.dacKeepAlive = (app.dacKeepAlive + (direction > 0 ? 1 : 2)) % 3;
             app.audio.setDacKeepAlive(app.dacKeepAlive);
             app.dacKeepAliveDirty = true;
@@ -765,6 +772,7 @@ void settingsActivate(AppState& app) {
         case 5:
         case 6:
         case 9:
+        case 10:
             settingsAdjust(app, 1);
             break;
         case 7: app.settingsPage = SettingsPage::Help; break;
@@ -1385,6 +1393,19 @@ void dispatchDeckAction(AppState& app, InputAction action, InputButton mapped,
         case InputAction::Tap: tapTempo(app, timestampMs); break;
         case InputAction::Quantize: toggleQuantize(app); break;
         case InputAction::ReturnToStart: returnToStart(app); break;
+        case InputAction::KeyDown: case InputAction::KeyUp:
+        case InputAction::KeyReset: {
+            if (action == InputAction::KeyReset) app.keyShiftSemitones = 0;
+            else app.keyShiftSemitones = std::clamp(
+                app.keyShiftSemitones +
+                    (action == InputAction::KeyUp ? 1 : -1), -6, 6);
+            app.audio.setPitchSemitones(app.keyShiftSemitones);
+            app.status = "KEY SHIFT " +
+                std::string(app.keyShiftSemitones > 0 ? "+" : "") +
+                std::to_string(app.keyShiftSemitones) + " ST" +
+                (app.masterTempo ? "" : " (MT ON TO HEAR)");
+            break;
+        }
         case InputAction::TempoUp: case InputAction::FineUp:
             startDpadHold(app, true);
             app.dpadHoldFine = action == InputAction::FineUp;

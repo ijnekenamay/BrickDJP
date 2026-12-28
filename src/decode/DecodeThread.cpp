@@ -5,6 +5,7 @@
 
 #include <SDL.h>
 #include "audio/SrcStream.h"
+#include "audio/MultiResStretcher.h"
 #include "audio/TimeStretch.h"
 
 #include <algorithm>
@@ -38,7 +39,8 @@ uint64_t sourceFrameAt(uint64_t outputFrame, uint32_t sourceRate) {
            (outputFrame % kOutputRate) * sourceRate / kOutputRate;
 }
 
-uint64_t stretchLatencyFrames(const TimeStretcher& stretcher) {
+template <typename Stretcher>
+uint64_t stretchLatencyFrames(const Stretcher& stretcher) {
     // Context decoded before the seek target so the spectral stretcher
     // is fully warmed up when the target itself is reached.
     return static_cast<uint64_t>(stretcher.contextFrames());
@@ -75,9 +77,10 @@ enum class StretchBlockResult {
     Failed
 };
 
+template <typename Stretcher>
 StretchBlockResult fillStretchedBlock(
     AudioDecoder& decoder, SrcStream& stream,
-    TimeStretcher& stretcher, const AudioFormat& format,
+    Stretcher& stretcher, const AudioFormat& format,
     uint64_t loopIn, uint64_t boundary, bool looping, double tempoRate,
     uint64_t& trimUntil,
     int16_t* input, float* converted, float* stretched,
@@ -240,8 +243,10 @@ bool decodeWarmRegion(AudioEngine& audio, const std::filesystem::path& path,
     stream.reset(format.sampleRate, format.channels);
 
     if (masterTempo) {
-        TimeStretcher stretcher;
+        MultiResStretcher stretcher;
+        stretcher.setEnabled(audio.multiResStretch());
         stretcher.setTempo(tempoRate);
+        stretcher.setPitchSemitones(audio.pitchSemitones());
         std::array<int16_t, kInputBlockFrames * 8> input{};
         std::array<float, kInputBlockFrames * 2> converted{};
         std::array<float, kInputBlockFrames * 2> stretched{};
@@ -498,7 +503,7 @@ void DecodeThread::run() {
     std::unique_ptr<AudioDecoder> decoder;
     SrcStream stream;
     bool streamReady = false;
-    TimeStretcher stretcher;
+    MultiResStretcher stretcher;
     std::array<int16_t, kInputBlockFrames * 8> input{};
     std::array<float, kInputBlockFrames * 2> converted{};
     std::array<float, kInputBlockFrames * 2> stretched{};
@@ -913,6 +918,8 @@ void DecodeThread::run() {
             // without restarting the stretcher or the ring.
             activeStretchRate = audio_.tempoRate();
             stretcher.setTempo(activeStretchRate);
+            stretcher.setPitchSemitones(audio_.pitchSemitones());
+            stretcher.setEnabled(audio_.multiResStretch());
             std::size_t filledFrames = 0;
             std::string stretchError;
             const auto stretchStarted = std::chrono::steady_clock::now();

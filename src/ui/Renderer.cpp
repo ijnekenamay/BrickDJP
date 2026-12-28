@@ -960,7 +960,7 @@ void drawTimeDisplay(AppState& app, SDL_Rect box, bool showRemaining) {
         ? duration - position : (showRemaining ? 0 : position);
     const std::string time = formatTime(value);
     const std::string milliseconds = formatMilliseconds(value);
-    const Color color = kStyle.text;
+    const Color color = showRemaining ? kStyle.red : gAccent;
     const FontChoice milliFont = fontFor(app, FontRole::Milliseconds, milliseconds);
     const NumericMeasure milliMeasure = measureNumeric(milliFont.font, milliseconds);
     constexpr std::array<FontRole, 3> sizes{{
@@ -1312,7 +1312,9 @@ void drawButton(AppState& app, int x, int y, int width, int height,
                  active ? accent : kStyle.label);
     }
     const Color labelColor = filledActive && active
-        ? kStyle.background : (active ? accent : kStyle.text);
+        ? kStyle.background
+        : (hotCue && !active ? dimColor(kStyle.label, 0.55f)
+                             : (active ? accent : kStyle.text));
     drawTextBox(app, SDL_Rect{labelX, faceY - (hotCue ? 5 : 0), labelWidth, height},
                 label, labelColor, labelRole, TextAlign::Center);
     if (!hotCue) drawLed(app.renderer, x + width - 13, faceY + height / 2, accent, ledOn);
@@ -1342,12 +1344,13 @@ void drawDeck(AppState& app) {
     SDL_RenderClear(renderer);
 
     const std::string title = app.trackName.empty() ? "NO TRACK LOADED" : app.trackName;
-    drawTextBox(app, SDL_Rect{kStyle.sideMargin, 0, 620, kStyle.titleHeight},
+    drawTextBox(app, SDL_Rect{kStyle.sideMargin, 0, 580, kStyle.titleHeight},
                 title, kStyle.text, FontRole::Track, TextAlign::Left, true);
     const bool showRemaining = ((SDL_GetTicks() / 5000U) % 2U) == 0U;
-    drawTextBox(app, SDL_Rect{636, 0, 100, kStyle.titleHeight},
+    drawTextBox(app, SDL_Rect{600, 0, 136, kStyle.titleHeight},
                 showRemaining ? "REMAIN" : "ELAPSED",
-                kStyle.text, FontRole::Button, TextAlign::Center);
+                showRemaining ? kStyle.red : gAccent,
+                FontRole::Track, TextAlign::Center);
     drawTimeDisplay(app, SDL_Rect{738, 0, 270, kStyle.titleHeight},
                     showRemaining);
     line(renderer, 0, kStyle.titleHeight - 1, kWidth - 1,
@@ -1359,43 +1362,49 @@ void drawDeck(AppState& app) {
         (1.0 + app.tempoPercent / 100.0) * (1.0 + app.bend), 0.01, 2.0);
     drawTextBox(app, SDL_Rect{24, 106, 470, 26}, "BPM",
                 kStyle.text, FontRole::Label);
-    drawBpm(app, SDL_Rect{24, 130, 500, 176},
+    drawBpm(app, SDL_Rect{24, 130, 400, 176},
             app.bpmModel.set ? app.bpm * effectiveRate : 0.0);
-    line(renderer, 535, kStyle.bpmPanelY, 535,
+    line(renderer, 432, kStyle.bpmPanelY, 432,
          kStyle.bpmPanelY + kStyle.bpmPanelHeight - 1, kStyle.hairline);
-    drawTextBox(app, SDL_Rect{550, 106, 430, 26}, "TEMPO",
+    drawTextBox(app, SDL_Rect{448, 106, 540, 26}, "TEMPO",
                 kStyle.text, FontRole::Label);
-    drawTempo(app, SDL_Rect{550, 130, 430, 86}, app.tempoPercent);
+    drawTempo(app, SDL_Rect{448, 126, 540, 90}, app.tempoPercent);
     const std::string range = std::string("RANGE ") + kTempoRangeLabels[static_cast<std::size_t>(
         std::clamp(app.tempoRangeIndex, 0, static_cast<int>(kTempoRangeLabels.size()) - 1))];
-    constexpr int kChipY = 232;
-    constexpr int kChipHeight = 40;
-    drawBadge(app, SDL_Rect{542, kChipY, 152, kChipHeight}, range,
+    constexpr int kChipY = 222;
+    constexpr int kChipHeight = 54;
+    drawBadge(app, SDL_Rect{440, kChipY, 150, kChipHeight}, range,
               gAccent, true);
-    drawBadge(app, SDL_Rect{700, kChipY, 76, kChipHeight},
+    drawBadge(app, SDL_Rect{596, kChipY, 104, kChipHeight},
               app.masterTempo ? "MT ON" : "MT OFF", gAccent, app.masterTempo);
     const bool quantizeOn = app.quantize && app.bpmModel.set;
-    drawBadge(app, SDL_Rect{782, kChipY, 122, kChipHeight},
+    drawBadge(app, SDL_Rect{706, kChipY, 176, kChipHeight},
               quantizeOn ? "QUANTIZE ON" : "QUANTIZE OFF",
               gAccent, quantizeOn);
     const std::string hotCueName = app.hotCuePage == 0 ? "HOT CUE A-D" : "HOT CUE E-H";
-    drawBadge(app, SDL_Rect{910, kChipY, 100, kChipHeight}, hotCueName,
+    drawBadge(app, SDL_Rect{888, kChipY, 122, kChipHeight}, hotCueName,
               kStyle.red, true, true);
+    if (app.keyShiftSemitones != 0) {
+        drawBadge(app, SDL_Rect{440, kChipY + kChipHeight + 4, 150, 30},
+                  "KEY " + std::string(app.keyShiftSemitones > 0 ? "+" : "") +
+                      std::to_string(app.keyShiftSemitones) + " ST",
+                  gAccent, true);
+    }
     const bool loadFailureShown = !app.loadFailure.empty() &&
         static_cast<int32_t>(app.loadFailureUntilMs - SDL_GetTicks()) > 0;
     if (loadFailureShown) {
-        drawTextBox(app, SDL_Rect{550, 276, 458, 28}, app.loadFailure,
+        drawTextBox(app, SDL_Rect{448, 282, 562, 24}, app.loadFailure,
                     kStyle.red, FontRole::Button);
     } else if (app.pendingLoadRequestId != 0) {
         const std::string pending = app.pendingTrackPath.stem().u8string();
-        drawTextBox(app, SDL_Rect{550, 276, 458, 28},
+        drawTextBox(app, SDL_Rect{448, 282, 562, 24},
                     "LOADING  " + (pending.empty() ? std::string("TRACK") : pending),
                     kStyle.label, FontRole::Button, TextAlign::Left, true);
     } else if (!app.error.empty()) {
-        drawTextBox(app, SDL_Rect{550, 276, 458, 28}, app.error,
+        drawTextBox(app, SDL_Rect{448, 282, 562, 24}, app.error,
                     kStyle.red, FontRole::Micro);
     } else {
-        drawTextBox(app, SDL_Rect{550, 276, 458, 28},
+        drawTextBox(app, SDL_Rect{448, 282, 562, 24},
                     "BEAT JUMP " + std::to_string(1 << std::clamp(app.beatJumpIndex, 0, 5)),
                     kStyle.label, FontRole::Micro);
     }
@@ -1440,7 +1449,9 @@ void drawDeck(AppState& app) {
         const bool set = app.hotCues[static_cast<std::size_t>(slot)] >= 0;
         drawButton(app, buttonX, buttonY, 119, buttonHeight, IconKind::Count,
                    std::string(1, static_cast<char>('A' + slot)),
-                   hotCueColor(slot), set, false, set, set, FontRole::HotCueButton);
+                   set ? hotCueColor(slot)
+                       : dimColor(hotCueColor(slot), 0.22f),
+                   set, false, set, set, FontRole::HotCueButton);
         buttonX += 119 + kStyle.controlsGap;
     }
     const uint64_t underruns = app.audio.underrunCount();
@@ -1936,7 +1947,7 @@ void drawSettings(AppState& app) {
             const bool selected = row == app.keyMapSelected;
             const bool resetRow = row == rowCount - 1;
             if (selected) {
-                drawButtonBase(app.renderer, 12, y, 988, 52, gAccent, true,
+                drawButtonBase(app.renderer, 12, y, 988, 48, gAccent, true,
                                false);
                 drawLed(app.renderer, 32, y + 26, gAccent, true);
             }
@@ -2003,12 +2014,12 @@ void drawSettings(AppState& app) {
         return;
     }
 
-    const std::array<std::string, 11> names{{
+    const std::array<std::string, 12> names{{
         "Playlists", "Club Sound Tuner", "Key Map", "Theme", "Tempo Range",
         "Quantize", "Master Tempo", "Controls / Help", "About",
-        "DAC Keep Alive", "Quit",
+        "Multi-Res Stretch", "DAC Keep Alive", "Quit",
     }};
-    const std::array<std::string, 11> values{{
+    const std::array<std::string, 12> values{{
         "OPEN",
         eqPresetName(app.eqSettings.preset),
         "OPEN",
@@ -2018,16 +2029,17 @@ void drawSettings(AppState& app) {
             static_cast<int>(kTempoRangeLabels.size()) - 1))],
         app.quantize ? "ON" : "OFF",
         app.masterTempo ? "ON" : "OFF",
-        "OPEN", "OPEN", app.dacKeepAlive == 0 ? "OFF" : app.dacKeepAlive == 1 ? "LOW" : "HIGH", "HOLD A",
+        "OPEN", "OPEN", app.multiResStretch ? "ON" : "OFF",
+        app.dacKeepAlive == 0 ? "OFF" : app.dacKeepAlive == 1 ? "LOW" : "HIGH", "HOLD A",
     }};
     for (int i = 0; i < static_cast<int>(names.size()); ++i) {
-        const int y = 66 + i * 57;
+        const int y = 60 + i * 52;
         const bool selected = i == app.settingsSelected;
         if (selected) {
-            drawButtonBase(app.renderer, 12, y, 988, 52, gAccent, true, false);
+            drawButtonBase(app.renderer, 12, y, 988, 48, gAccent, true, false);
             drawLed(app.renderer, 32, y + 26, gAccent, true);
         }
-        const Color nameColor = i == 10 ? kStyle.red :
+        const Color nameColor = i == 11 ? kStyle.red :
             (selected ? kStyle.text : kStyle.label);
         drawTextBox(app, SDL_Rect{64, y, 560, 52}, names[i], nameColor,
                     FontRole::Track, TextAlign::Left, true);
@@ -2035,7 +2047,7 @@ void drawSettings(AppState& app) {
                     selected ? gAccent : kStyle.label,
                     FontRole::Button, TextAlign::Right, true);
         line(app.renderer, 12, y + 54, 1000, y + 54, kStyle.hairline);
-        if (i == 10 && app.quitHolding) {
+        if (i == 11 && app.quitHolding) {
             const uint32_t elapsed = SDL_GetTicks() - app.quitHoldStartMs;
             const int width = static_cast<int>(
                 988 * std::min<uint32_t>(elapsed, 1000U) / 1000U);

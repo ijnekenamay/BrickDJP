@@ -248,6 +248,9 @@ saved immediately by atomic replacement.
 | Function + Start | Settings | Settings |
 | Start + Select (hold 1.5 s) | Quit | Quit |
 | Function + Select | Return to first beat | - |
+| Function + Right stick Left | Key shift -1 semitone | - |
+| Function + Right stick Right | Key shift +1 semitone | - |
+| Function + R3 | Key shift reset | - |
 
 <!-- input-map:end -->
 

@@ -61,6 +61,10 @@ public:
     bool setRate(float rate, bool masterTempo = false, float stretchRate = 1.0f);
     bool masterTempoEnabled() const noexcept;
     float tempoRate() const noexcept;
+    void setPitchSemitones(double semitones) noexcept;
+    double pitchSemitones() const noexcept;
+    void setMultiResStretch(bool enabled) noexcept;
+    bool multiResStretch() const noexcept;
     bool setLoop(uint64_t loopIn, uint64_t loopOut, bool active);
 
     uint64_t position() const noexcept;
@@ -150,6 +154,8 @@ private:
     std::atomic<uint64_t> warmPlaybackEnd_{0};
     std::atomic<float> tempoRateSnapshot_{1.0f};
     std::atomic<bool> masterTempoSnapshot_{false};
+    std::atomic<double> pitchSemitonesSnapshot_{0.0};
+    std::atomic<bool> multiResStretchSnapshot_{false};
     std::atomic<bool> playingRequested_{false};
     std::atomic<uint64_t> underrunCount_{0};
     std::atomic<bool> bufferIncreaseAttempted_{false};

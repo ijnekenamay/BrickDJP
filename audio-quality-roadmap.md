@@ -122,6 +122,10 @@ The main quality step toward elastique / Pitch 'n Time territory.
   only proceeds if Phase 0/3 numbers leave headroom.
 - Acceptance: sub-bass sine + kick test shows no amplitude wobble at
   +/-16%; CPU still inside budget.
+- Implemented 2026-12-28 as opt-in Settings toggle (default OFF):
+  LR4 crossover 200 Hz, low 8192/2048, high 2048/1024. Host CPU
+  +60% vs single path, sub-sine wobble not better than single, so
+  it stays opt-in pending device A/B listening.
 
 ## Phase 5: Key shift / key sync readiness
 
@@ -129,6 +133,9 @@ The main quality step toward elastique / Pitch 'n Time territory.
   with formant handling evaluated on vocals.
 - Only after Phases 1-3; key shift quality depends on the same
   transient work.
+- Done 2026-12-28: Function+stick Left/Right = -/+1 semitone
+  (clamped +/-6), Function+R3 reset, KEY badge on deck, formant
+  compensation on, warm cache key includes pitch. MT ON required.
 
 ## Phase 6: Output stage polish
 

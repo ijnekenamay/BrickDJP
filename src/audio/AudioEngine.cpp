@@ -177,7 +177,10 @@ uint64_t AudioEngine::warmCacheKey() const noexcept {
     // over a warm window and the ring takes over seamlessly.
     const double scaledRate = static_cast<double>(
         tempoRateSnapshot_.load(std::memory_order_acquire)) * 1000.0;
-    return UINT64_C(0x8000000000000000) |
+    const auto pitch = static_cast<uint64_t>(
+        std::llround(pitchSemitones()) + 12) << 16;
+    return UINT64_C(0x8000000000000000) | pitch |
+           (multiResStretch() ? UINT64_C(1) << 24 : 0) |
            static_cast<uint64_t>(std::llround(scaledRate));
 }
 
@@ -223,6 +226,23 @@ bool AudioEngine::masterTempoEnabled() const noexcept {
 
 float AudioEngine::tempoRate() const noexcept {
     return tempoRateSnapshot_.load(std::memory_order_acquire);
+}
+
+void AudioEngine::setPitchSemitones(double semitones) noexcept {
+    pitchSemitonesSnapshot_.store(
+        std::clamp(semitones, -12.0, 12.0), std::memory_order_release);
+}
+
+double AudioEngine::pitchSemitones() const noexcept {
+    return pitchSemitonesSnapshot_.load(std::memory_order_acquire);
+}
+
+void AudioEngine::setMultiResStretch(bool enabled) noexcept {
+    multiResStretchSnapshot_.store(enabled, std::memory_order_release);
+}
+
+bool AudioEngine::multiResStretch() const noexcept {
+    return multiResStretchSnapshot_.load(std::memory_order_acquire);
 }
 
 bool AudioEngine::setLoop(uint64_t loopIn, uint64_t loopOut, bool active) {

@@ -19,11 +19,12 @@ namespace brickdjp {
 // seek target for full quality at the target itself.
 class TimeStretcher {
 public:
-    TimeStretcher() {
-        // 4096/1024 at 48 kHz: shorter than the library default
-        // (5760/1440) so kick/clap transients stay tight, with split
-        // computation to spread the spectral work across intervals.
-        stretcher_.configure(2, kBlockFrames, kIntervalFrames, true);
+    // 4096/1024 at 48 kHz: shorter than the library default
+    // (5760/1440) so kick/clap transients stay tight, with split
+    // computation to spread the spectral work across intervals.
+    explicit TimeStretcher(int blockFrames = kBlockFrames,
+                           int intervalFrames = kIntervalFrames) {
+        stretcher_.configure(2, blockFrames, intervalFrames, true);
         clear();
     }
 

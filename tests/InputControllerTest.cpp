@@ -278,13 +278,13 @@ int main() {
         check(app.settingsPage == SettingsPage::Main,
               "B returns from Key Map to Settings");
 
-        app.settingsSelected = 9;
+        app.settingsSelected = 10;
         button(app, printedA, true, 7300);
         button(app, printedA, false, 7301);
         check(app.dacKeepAlive == 1 && app.audio.dacKeepAlive() == 1 &&
               app.dacKeepAliveDirty, "Settings cycles DAC Keep Alive");
 
-        app.settingsSelected = 10;
+        app.settingsSelected = 11;
         button(app, printedA, true, 8000);
         updateInputRepeat(app, 8999);
         check(app.running, "Quit does not fire before one second");
