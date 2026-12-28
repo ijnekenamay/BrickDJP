@@ -38,7 +38,7 @@ struct Color {
 
 struct UiStyle {
     std::array<int, 18> fontSizes{{
-        16, 20, 32, 78, 44, 190, 160, 145, 104, 90, 78, 88, 72, 32, 88, 64, 40, 16
+        16, 20, 32, 78, 44, 190, 160, 145, 104, 90, 78, 112, 88, 40, 88, 64, 40, 16
     }};
     int shadowOffset = 4;
     int pressedOffset = 2;
@@ -1368,7 +1368,7 @@ void drawDeck(AppState& app) {
          kStyle.bpmPanelY + kStyle.bpmPanelHeight - 1, kStyle.hairline);
     drawTextBox(app, SDL_Rect{448, 106, 540, 26}, "TEMPO",
                 kStyle.text, FontRole::Label);
-    drawTempo(app, SDL_Rect{448, 126, 540, 90}, app.tempoPercent);
+    drawTempo(app, SDL_Rect{448, 112, 540, 108}, app.tempoPercent);
     const std::string range = std::string("RANGE ") + kTempoRangeLabels[static_cast<std::size_t>(
         std::clamp(app.tempoRangeIndex, 0, static_cast<int>(kTempoRangeLabels.size()) - 1))];
     constexpr int kChipY = 222;
@@ -1453,13 +1453,6 @@ void drawDeck(AppState& app) {
                        : dimColor(hotCueColor(slot), 0.22f),
                    set, false, set, set, FontRole::HotCueButton);
         buttonX += 119 + kStyle.controlsGap;
-    }
-    const uint64_t underruns = app.audio.underrunCount();
-    if (underruns > 0) {
-        drawIcon(renderer, IconKind::Alert, 930, 614, 20, kStyle.red);
-        drawTextBox(app, SDL_Rect{800, 614, 124, 20},
-                    "UNDERRUNS " + std::to_string(underruns),
-                    kStyle.red, FontRole::Micro, TextAlign::Right);
     }
 }
 
