@@ -32,7 +32,7 @@ bool AudioEngine::open(std::string& error) {
     // SDL reports the real format when format change is allowed.
     desired.format = AUDIO_S32SYS;
     desired.channels = kChannels;
-    requestedSamples_ = 256;
+    requestedSamples_ = 128;
     desired.samples = requestedSamples_;
     desired.callback = &AudioEngine::audioCallback;
     desired.userdata = this;
@@ -226,7 +226,7 @@ bool AudioEngine::seek(uint64_t frame, bool playAfterSeek) {
     const uint64_t frameCount = framesSnapshot_.load(std::memory_order_relaxed);
     if (!frameCount) return false;
     return post({AudioCommandType::Seek, std::min(frame, frameCount - 1), 0, 0, 1.0f,
-                 playAfterSeek});
+                 playAfterSeek, 1.0f, SDL_GetTicks()});
 }
 
 bool AudioEngine::setRate(float rate, bool masterTempo, float stretchRate) {
@@ -325,13 +325,13 @@ bool AudioEngine::adaptBufferAfterUnderrun(std::string& error) {
             expected, true, std::memory_order_acq_rel)) {
         return true;
     }
-    if (!device_ || requestedSamples_ >= 512) return true;
+    if (!device_ || requestedSamples_ >= 256) return true;
 
     SDL_AudioSpec desired{};
     desired.freq = kAudioRate;
     desired.format = output32_ ? AUDIO_S32SYS : AUDIO_S16SYS;
     desired.channels = kChannels;
-    desired.samples = 512;
+    desired.samples = 256;
     desired.callback = &AudioEngine::audioCallback;
     desired.userdata = this;
     const SDL_AudioDeviceID previous = device_;
@@ -345,7 +345,7 @@ bool AudioEngine::adaptBufferAfterUnderrun(std::string& error) {
     }
 
     device_ = replacement;
-    requestedSamples_ = 512;
+    requestedSamples_ = 256;
     audioThreadPriorityAttempted_.store(false, std::memory_order_relaxed);
     audioThreadPriorityResultReady_.store(false, std::memory_order_relaxed);
     audioThreadPriorityEnabled_.store(false, std::memory_order_relaxed);
@@ -668,6 +668,9 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
                     generation_.load(std::memory_order_relaxed) + 1;
                 generation_.store(nextGeneration, std::memory_order_release);
                 synchronizeGeneration();
+                SDL_Log("SEEK_LATENCY dispatch_to_apply_ms=%u warm=%d",
+                        SDL_GetTicks() - command.queuedAtMs,
+                        activeWarmSlot_ < kWarmCacheSlotCount ? 1 : 0);
                 break;
             }
             case AudioCommandType::SetRate:

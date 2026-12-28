@@ -19,6 +19,7 @@ struct AudioCommand {
     float rate = 1.0f;
     bool flag = false;
     float stretchRate = 1.0f;
+    uint32_t queuedAtMs = 0;
 };
 
 } // namespace brickdjp

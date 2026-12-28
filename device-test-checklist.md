@@ -46,3 +46,7 @@
 - log.txt の AUDIO 行で format=S32(24bit) になっているか（DAC対応時）
 - EQブースト時の歪み・ポンピング感（トゥルーピークリミッタ）
 - DAC Keep Alive LOW で頭切れなし（確認済み 2026-12-28）
+
+## 8. レイテンシー
+- ホットキュー連打後、log.txt の SEEK_LATENCY dispatch_to_apply_ms と warm= を送ってください
+- オーディオバッファ128化で音切れが増えていないか
