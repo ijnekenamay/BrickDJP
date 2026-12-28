@@ -33,6 +33,7 @@ public:
                           const int16_t* samples, std::size_t frames,
                           double sourceStep = 1.0) noexcept;
     uint64_t ringAvailableBlocks() const noexcept;
+    uint64_t truncateRing(uint64_t keepBlocks) noexcept;
     void markEndOfStream(uint64_t generation,
                          uint64_t terminalFrame = UINT64_MAX) noexcept;
     bool streamEnded(uint64_t generation) const noexcept;

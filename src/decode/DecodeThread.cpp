@@ -783,6 +783,41 @@ void DecodeThread::run() {
             audio_.markEndOfStream(UINT64_MAX);
         }
 
+        // Phase 2 continuous tempo: when the fader/bend moved while
+        // Master Tempo is on, drop rendered-ahead ring audio beyond
+        // ~1 s and re-render from there at the new tempo. Playback
+        // never gaps; the tempo change lands within about a second
+        // instead of after the full 30 s ring or a hard restart.
+        if (decoder && activeMasterTempo && !audio_.loopEnabled() &&
+            std::abs(audio_.tempoRate() - activeStretchRate) > 0.002 &&
+            audio_.ringAvailableBlocks() > 96) {
+            const uint64_t resumeFrame = audio_.truncateRing(48);
+            if (resumeFrame != UINT64_MAX && resumeFrame < totalOutputFrames) {
+                activeStretchRate = audio_.tempoRate();
+                stretcher.clear();
+                stretcher.setTempo(activeStretchRate);
+                const uint64_t latencyFrames = stretchLatencyFrames(stretcher);
+                const uint64_t decodeStart = resumeFrame > latencyFrames
+                    ? resumeFrame - latencyFrames : 0;
+                if (decoder->seek(sourceFrameAt(decodeStart, format.sampleRate))) {
+                    stream.clear();
+                    outputCursor = decodeStart;
+                    stretchSourceCursor = static_cast<double>(decodeStart);
+                    stretchTrimUntil = resumeFrame;
+                    stretchDecoderCursor =
+                        sourceFrameAt(decodeStart, format.sampleRate);
+                    decoderFrameCursor = stretchDecoderCursor;
+                    stretchConverterCursor = decodeStart;
+                    stretchSourceEnded = false;
+                    stretchConverterFlushed = false;
+                    stretchFlushed = false;
+                    sourceEnded = false;
+                    streamFlushed = false;
+                    audio_.markEndOfStream(UINT64_MAX);
+                }
+            }
+        }
+
         // Warm renders are expensive (about 750 ms each with Master
         // Tempo on device) and block ring refill while they run, so
         // render at most one per loop iteration and only while the
@@ -874,6 +909,10 @@ void DecodeThread::run() {
             const uint64_t boundary = looping
                 ? std::min(audio_.loopOut(), totalOutputFrames)
                 : totalOutputFrames;
+            // Continuous tempo: pick up fader/bend changes per block
+            // without restarting the stretcher or the ring.
+            activeStretchRate = audio_.tempoRate();
+            stretcher.setTempo(activeStretchRate);
             std::size_t filledFrames = 0;
             std::string stretchError;
             const auto stretchStarted = std::chrono::steady_clock::now();

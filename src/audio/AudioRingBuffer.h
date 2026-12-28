@@ -70,6 +70,22 @@ public:
         read_.fetch_add(1, std::memory_order_release);
     }
 
+    // Producer-side truncation for continuous tempo changes: keep
+    // the first keepBlocks queued blocks, drop the rest, and return
+    // the source frame where kept audio ends (UINT64_MAX if nothing
+    // was dropped). The callback only reads front/next, so keeping
+    // at least 2 blocks is race-free against playback.
+    uint64_t truncate(uint64_t keepBlocks) noexcept {
+        const uint64_t read = read_.load(std::memory_order_acquire);
+        const uint64_t write = write_.load(std::memory_order_relaxed);
+        if (write - read <= keepBlocks || keepBlocks < 2) return UINT64_MAX;
+        const AudioBlock& last = blocks_[(read + keepBlocks - 1) % kAudioRingBlocks];
+        const uint64_t endFrame = last.startFrame + static_cast<uint64_t>(
+            static_cast<double>(last.frames) * last.sourceStep);
+        write_.store(read + keepBlocks, std::memory_order_release);
+        return endFrame;
+    }
+
     uint64_t availableBlocks() const noexcept {
         return write_.load(std::memory_order_acquire) -
                read_.load(std::memory_order_acquire);

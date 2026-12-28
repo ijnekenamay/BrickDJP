@@ -40,6 +40,14 @@ public:
         totalRawOutput_ = 0;
         prerollTotal_ = static_cast<std::size_t>(stretcher_.outputLatency());
         prerollRemaining_ = prerollTotal_;
+        receivedFrames_ = 0;
+        history_.clear();
+        historyStart_ = 0;
+        grains_.clear();
+        hpState_ = 0.0f;
+        fastEnv_ = 0.0f;
+        slowEnv_ = 0.0f;
+        lastOnset_ = -100000;
     }
 
     void setTempo(double tempo) {
@@ -57,6 +65,10 @@ public:
     }
     double pitchSemitones() const { return pitchSemitones_; }
 
+    void setTransientLayerEnabled(bool enabled) {
+        transientLayerEnabled_ = enabled;
+    }
+
     // Source frames of context to decode before a seek target.
     std::size_t contextFrames() const {
         return static_cast<std::size_t>(stretcher_.seekLength());
@@ -64,6 +76,7 @@ public:
 
     void putSamples(const float* interleaved, std::size_t frames) {
         if (flushed_ || frames == 0) return;
+        if (transientLayerEnabled_) detectTransients(interleaved, frames);
         for (std::size_t i = 0; i < frames; ++i) {
             input_[0].push_back(interleaved[i * 2]);
             input_[1].push_back(interleaved[i * 2 + 1]);
@@ -81,6 +94,8 @@ public:
         if (count > 0) {
             std::memcpy(interleaved, output_.data() + outputHead_,
                         count * 2 * sizeof(float));
+            applyTransientGrains(interleaved, count);
+            receivedFrames_ += count;
             outputHead_ += count * 2;
             if (outputHead_ == output_.size()) {
                 output_.clear();
@@ -120,6 +135,102 @@ private:
             output_.push_back(planar[1][i]);
         }
         totalRawOutput_ += frames;
+    }
+
+    // Phase 3 transient layer: spectral stretching smears attacks
+    // over the block window. Detect onsets (high-frequency energy
+    // flux, stereo-linked) on the input and overlay a short
+    // time-domain grain of the original attack at the mapped output
+    // position, restoring click/kick definition. Sustained material
+    // stays purely on the spectral path.
+    struct Grain {
+        uint64_t outputStart = 0;
+        std::vector<float> samples;  // interleaved, kGrainFrames
+    };
+    static constexpr std::size_t kGrainFrames = 1440;  // 30 ms
+    static constexpr std::size_t kGrainPreFrames = 96; // 2 ms
+
+    void detectTransients(const float* interleaved, std::size_t frames) {
+        for (std::size_t i = 0; i < frames; ++i) {
+            history_.push_back(interleaved[i * 2]);
+            history_.push_back(interleaved[i * 2 + 1]);
+        }
+        for (std::size_t i = 0; i < frames; ++i) {
+            const uint64_t frame = totalInput_ + i;
+            const float mono = 0.5f * (interleaved[i * 2] +
+                                       interleaved[i * 2 + 1]);
+            const float hp = mono - hpState_;
+            hpState_ += 0.35f * (mono - hpState_);
+            const float energy = hp * hp + 0.25f * mono * mono;
+            fastEnv_ += 0.25f * (energy - fastEnv_);
+            slowEnv_ += 0.002f * (energy - slowEnv_);
+            if (fastEnv_ > 0.001f && fastEnv_ > 4.0f * slowEnv_ &&
+                static_cast<int64_t>(frame) - lastOnset_ > 2400) {
+                lastOnset_ = static_cast<int64_t>(frame);
+                Grain grain;
+                const uint64_t inputStart =
+                    frame > kGrainPreFrames ? frame - kGrainPreFrames : 0;
+                grain.outputStart = static_cast<uint64_t>(
+                    static_cast<double>(inputStart) / tempo_);
+                grain.samples.assign(kGrainFrames * 2, 0.0f);
+                grains_.push_back(std::move(grain));
+                pendingGrainInputStart_.push_back(inputStart);
+            }
+        }
+        // Fill grains whose input window is now fully in history.
+        const uint64_t historyEnd = totalInput_ + frames;
+        for (std::size_t g = 0; g < grains_.size(); ++g) {
+            if (grains_[g].samples.empty()) continue;
+            const uint64_t start = pendingGrainInputStart_[g];
+            if (start + kGrainFrames > historyEnd) continue;
+            for (std::size_t i = 0; i < kGrainFrames; ++i) {
+                const uint64_t index = start + i;
+                if (index < historyStart_) continue;
+                const std::size_t offset =
+                    static_cast<std::size_t>(index - historyStart_) * 2;
+                if (offset + 1 >= history_.size()) break;
+                const float fadeIn = i < kGrainPreFrames
+                    ? static_cast<float>(i) / kGrainPreFrames : 1.0f;
+                const float decay = std::exp(
+                    -3.0f * static_cast<float>(i) / kGrainFrames);
+                const float gain = 0.55f * fadeIn * decay;
+                grains_[g].samples[i * 2] = history_[offset] * gain;
+                grains_[g].samples[i * 2 + 1] = history_[offset + 1] * gain;
+            }
+            pendingGrainInputStart_[g] = UINT64_MAX;
+        }
+        // Trim history to the last ~170 ms.
+        if (history_.size() > 16384) {
+            const std::size_t drop = history_.size() - 8192;
+            history_.erase(history_.begin(),
+                           history_.begin() + static_cast<std::ptrdiff_t>(drop));
+            historyStart_ += drop / 2;
+        }
+    }
+
+    void applyTransientGrains(float* interleaved, std::size_t frames) {
+        for (std::size_t g = 0; g < grains_.size();) {
+            const Grain& grain = grains_[g];
+            const uint64_t grainEnd = grain.outputStart + kGrainFrames;
+            if (grainEnd <= receivedFrames_) {
+                grains_.erase(grains_.begin() + static_cast<std::ptrdiff_t>(g));
+                pendingGrainInputStart_.erase(
+                    pendingGrainInputStart_.begin() +
+                    static_cast<std::ptrdiff_t>(g));
+                continue;
+            }
+            if (pendingGrainInputStart_[g] == UINT64_MAX) {
+                for (std::size_t i = 0; i < frames; ++i) {
+                    const uint64_t index = receivedFrames_ + i;
+                    if (index < grain.outputStart || index >= grainEnd) continue;
+                    const std::size_t offset =
+                        static_cast<std::size_t>(index - grain.outputStart) * 2;
+                    interleaved[i * 2] += grain.samples[offset];
+                    interleaved[i * 2 + 1] += grain.samples[offset + 1];
+                }
+            }
+            ++g;
+        }
     }
 
     void processChunk(const float* left, const float* right,
@@ -225,6 +336,16 @@ private:
     std::size_t totalRawOutput_ = 0;
     std::size_t prerollRemaining_ = 0;
     std::size_t prerollTotal_ = 0;
+    uint64_t receivedFrames_ = 0;
+    std::vector<float> history_;
+    uint64_t historyStart_ = 0;
+    std::vector<Grain> grains_;
+    std::vector<uint64_t> pendingGrainInputStart_;
+    float hpState_ = 0.0f;
+    float fastEnv_ = 0.0f;
+    float slowEnv_ = 0.0f;
+    int64_t lastOnset_ = -100000;
+    bool transientLayerEnabled_ = true;
 };
 
 }  // namespace brickdjp

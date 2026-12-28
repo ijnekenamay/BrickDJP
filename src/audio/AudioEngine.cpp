@@ -103,6 +103,10 @@ bool AudioEngine::pushDecodedBlock(uint64_t generation, uint64_t startFrame,
     return ring_.tryPush(generation, startFrame, samples, frames, sourceStep);
 }
 
+uint64_t AudioEngine::truncateRing(uint64_t keepBlocks) noexcept {
+    return ring_.truncate(keepBlocks);
+}
+
 uint64_t AudioEngine::ringAvailableBlocks() const noexcept {
     return ring_.availableBlocks();
 }
@@ -612,9 +616,10 @@ void AudioEngine::render(Uint8* output, int length) noexcept {
                 const float newStretchRate =
                     std::clamp(command.stretchRate, 0.01f, 2.0f);
                 const bool newMasterTempo = command.flag;
-                const bool restart = masterTempo_ != newMasterTempo ||
-                    (newMasterTempo &&
-                     std::abs(tempoRate_ - newStretchRate) > 0.000001f);
+                // Phase 2: tempo changes within Master Tempo are
+                // continuous (decode thread retunes the stretcher
+                // per block); only toggling MT restarts the stream.
+                const bool restart = masterTempo_ != newMasterTempo;
                 const bool canRestart = framesSnapshot_.load(std::memory_order_relaxed) > 0;
                 tempoRate_ = newStretchRate;
                 masterTempo_ = newMasterTempo;

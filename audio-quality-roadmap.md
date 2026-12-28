@@ -84,6 +84,9 @@ Baseline numbers from the Brick are still to be recorded below.
   tracking stays sample-accurate by construction.
 - Warm cache keyed by quantized tempo (e.g. 0.1% steps) with crossfade
   on claim, so Hot Cues stay instant while the fader moves.
+- Done 2026-12-28: MT tempo changes no longer restart the stream;
+  decode thread truncates rendered-ahead ring beyond ~1 s and
+  re-renders at the new tempo, so changes land within ~1 s gapless.
 - Acceptance: fader sweep -8% -> +8% over 4 s with no clicks, no
   position jump; beat-grid phase error stays within a few ms.
 
@@ -100,6 +103,11 @@ The main quality step toward elastique / Pitch 'n Time territory.
   layer through short OLA, harmonic layer through the stretcher.
 - CPU: detection is cheap; the second path only runs near onsets.
   Budget +10-20% of the stretch cost.
+- Done 2026-12-28 (v1): onset detection (HF+broadband energy flux)
+  in TimeStretcher, 30 ms original-attack grain overlaid at the
+  mapped output position, gain 0.55 with exp decay. Synthetic kick
+  loop onset ratio 5.92 -> 7.13 at +8%, 4.99 -> 5.09 at -8%.
+  A/B wavs in workspace (ab-kick-*.wav). Device verdict pending.
 - Acceptance: blind A/B on kick/clap/hat-heavy loops at +/-8% and
   +/-16%; attack peak timing within ~1 ms of the varispeed reference;
   no doubling on isolated hits.
