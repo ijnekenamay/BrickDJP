@@ -530,6 +530,9 @@ void DecodeThread::run() {
     uint64_t observedWarmRevision = UINT64_MAX;
     uint64_t cachedWarmKey = UINT64_MAX;
     double activeStretchRate = 1.0;
+    double lastSeenTempoRate = 1.0;
+    std::chrono::steady_clock::time_point tempoStableSince =
+        std::chrono::steady_clock::now();
     bool activeMasterTempo = false;
     bool stretchSourceEnded = false;
     bool stretchConverterFlushed = false;
@@ -790,13 +793,13 @@ void DecodeThread::run() {
 
         // Phase 2 continuous tempo: when the fader/bend moved while
         // Master Tempo is on, drop rendered-ahead ring audio beyond
-        // ~1 s and re-render from there at the new tempo. Playback
-        // never gaps; the tempo change lands within about a second
+        // ~256 ms and re-render from there at the new tempo. Playback
+        // never gaps; the tempo change lands within about 300 ms
         // instead of after the full 30 s ring or a hard restart.
         if (decoder && activeMasterTempo && !audio_.loopEnabled() &&
             std::abs(audio_.tempoRate() - activeStretchRate) > 0.002 &&
-            audio_.ringAvailableBlocks() > 96) {
-            const uint64_t resumeFrame = audio_.truncateRing(48);
+            audio_.ringAvailableBlocks() > 24) {
+            const uint64_t resumeFrame = audio_.truncateRing(12);
             if (resumeFrame != UINT64_MAX && resumeFrame < totalOutputFrames) {
                 activeStretchRate = audio_.tempoRate();
                 stretcher.clear();
@@ -828,7 +831,14 @@ void DecodeThread::run() {
         // render at most one per loop iteration and only while the
         // ring holds at least ~22 s of audio. Phase 0 logs showed
         // underruns clustering in warm bursts, not steady playback.
-        if (decoder && streamReady &&
+        if (std::abs(audio_.tempoRate() - lastSeenTempoRate) > 0.0005) {
+            lastSeenTempoRate = audio_.tempoRate();
+            tempoStableSince = std::chrono::steady_clock::now();
+        }
+        const bool tempoSettled =
+            std::chrono::steady_clock::now() - tempoStableSince >=
+            std::chrono::seconds(1);
+        if (decoder && streamReady && tempoSettled &&
             (audio_.ringAvailableBlocks() >= 1024 ||
              audio_.streamEnded(activeGeneration))) {
             bool renderedWarm = false;
