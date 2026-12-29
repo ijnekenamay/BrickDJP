@@ -1407,6 +1407,15 @@ void dispatchDeckAction(AppState& app, InputAction action, InputButton mapped,
                 (app.masterTempo ? "" : " (MT ON TO HEAR)");
             break;
         }
+        case InputAction::WaveZoomIn: case InputAction::WaveZoomOut: {
+            static constexpr int kZoomBeats[] = {8, 16, 32, 64};
+            app.waveformZoomIndex = std::clamp(
+                app.waveformZoomIndex +
+                    (action == InputAction::WaveZoomIn ? -1 : 1), 0, 3);
+            app.status = "WAVEFORM " +
+                std::to_string(kZoomBeats[app.waveformZoomIndex]) + " BEATS";
+            break;
+        }
         case InputAction::TempoUp: case InputAction::FineUp:
             startDpadHold(app, true);
             app.dpadHoldFine = action == InputAction::FineUp;

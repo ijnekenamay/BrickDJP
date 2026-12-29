@@ -17,7 +17,7 @@ enum class InputAction : uint8_t {
     FineUp, FineDown, GridLeft, GridRight, BpmDown, BpmUp,
     BpmDouble, BpmHalf, DeleteA, DeleteB, DeleteC, DeleteD,
     ClearBpm, Settings, Tuner, Exit, None, ReturnToStart,
-    KeyDown, KeyUp, KeyReset
+    KeyDown, KeyUp, KeyReset, WaveZoomIn, WaveZoomOut
 };
 enum InputModifier : uint8_t {
     NoModifier = 0, FunctionModifier = 1, L2Modifier = 2, SelectModifier = 4
@@ -76,6 +76,8 @@ inline constexpr InputBinding kInputMap[] = {
     {FunctionModifier, InputButton::StickLeft, InputAction::KeyDown, "Function + Right stick Left", "Key shift -1 semitone", "-"},
     {FunctionModifier, InputButton::StickRight, InputAction::KeyUp, "Function + Right stick Right", "Key shift +1 semitone", "-"},
     {FunctionModifier, InputButton::R3, InputAction::KeyReset, "Function + R3", "Key shift reset", "-"},
+    {FunctionModifier, InputButton::StickUp, InputAction::WaveZoomIn, "Function + Right stick Up", "Waveform zoom in", "-"},
+    {FunctionModifier, InputButton::StickDown, InputAction::WaveZoomOut, "Function + Right stick Down", "Waveform zoom out", "-"},
 };
 
 inline const InputBinding* findInputBinding(uint8_t modifiers, InputButton button) {
@@ -243,6 +245,8 @@ inline const char* inputActionName(InputAction action) {
         case InputAction::KeyDown: return "KEY SHIFT -1";
         case InputAction::KeyUp: return "KEY SHIFT +1";
         case InputAction::KeyReset: return "KEY SHIFT RESET";
+        case InputAction::WaveZoomIn: return "WAVEFORM ZOOM IN";
+        case InputAction::WaveZoomOut: return "WAVEFORM ZOOM OUT";
         case InputAction::ClearBpm: return "CLEAR BPM (HOLD)";
         case InputAction::Settings: return "SETTINGS";
         case InputAction::Tuner: return "CLUB SOUND TUNER";

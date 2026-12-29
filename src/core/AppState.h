@@ -99,6 +99,7 @@ struct AppState {
     bool stickFaderPickedUp = false;
     double stickFaderLastTarget = 0.0;
     int tempoRangeIndex = 0;
+    int waveformZoomIndex = 2; // 8/16/32/64 beats
     int themeIndex = 0;
     uint32_t themeOverlayUntilMs = 0;
     std::shared_ptr<const std::vector<DetailPoint>> detailWaveform;

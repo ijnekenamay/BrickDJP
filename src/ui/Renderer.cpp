@@ -1135,7 +1135,9 @@ void drawWaveform(AppState& app, int x, int y, int width, int height, bool overv
     const uint64_t position = app.audio.position();
     const uint64_t duration = app.audio.frames();
     const double beatFrames = app.bpm > 0.0 ? 48000.0 * 60.0 / app.bpm : 24000.0;
-    const double windowFrames = beatFrames * 32.0;
+    static constexpr double kZoomBeats[] = {8.0, 16.0, 32.0, 64.0};
+    const double windowFrames = beatFrames *
+        kZoomBeats[std::clamp(app.waveformZoomIndex, 0, 3)];
     const int plotHeight = overview ? height - 20 : height;
     fillRect(app.renderer, x, y, width, height, kStyle.background);
 
