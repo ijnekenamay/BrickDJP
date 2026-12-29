@@ -86,6 +86,8 @@ public:
         bool confirmed = false;  // at least kTapConfirmIntervals + 1 taps
         double bpm = 0.0;        // as tapped (no tempo% correction)
         std::size_t intervals = 0;
+        double spreadMs = 0.0;   // std-dev of intervals (jitter indicator)
+        bool snappedUsed = false;
     };
 
     // timestampMs is the SDL event timestamp. songPosition is the position in
@@ -105,6 +107,9 @@ public:
         }
         lastTimestamp_ = timestampMs;
         ++taps_;
+        if (tapTimes_.empty()) firstTimestamp_ = timestampMs;
+        tapTimes_.push_back(static_cast<double>(timestampMs - firstTimestamp_));
+        if (tapTimes_.size() > kTapMaxIntervals + 1) tapTimes_.erase(tapTimes_.begin());
         if (songPosition) {
             positions_.push_back(static_cast<double>(*songPosition));
             snapped_.push_back(positionSnapped);
@@ -116,14 +121,38 @@ public:
         result.intervals = intervals_.size();
         if (!intervals_.empty()) {
             result.updated = true;
-            result.bpm = 60000.0 / medianOf(intervals_);
+            // Least-squares slope over all tap times: far less jitter than
+            // the median of individual intervals.
+            double interval = medianOf(intervals_);
+            if (tapTimes_.size() >= 3) {
+                const double n = static_cast<double>(tapTimes_.size());
+                double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+                for (std::size_t i = 0; i < tapTimes_.size(); ++i) {
+                    const double x = static_cast<double>(i);
+                    const double y = tapTimes_[i];
+                    sx += x; sy += y; sxx += x * x; sxy += x * y;
+                }
+                const double denom = n * sxx - sx * sx;
+                if (denom > 0.0) {
+                    const double slope = (n * sxy - sx * sy) / denom;
+                    if (slope > 0.0) interval = slope;
+                }
+            }
+            result.bpm = 60000.0 / interval;
             result.confirmed = intervals_.size() >= kTapConfirmIntervals;
+            double mean = 0.0;
+            for (double v : intervals_) mean += v;
+            mean /= static_cast<double>(intervals_.size());
+            double var = 0.0;
+            for (double v : intervals_) var += (v - mean) * (v - mean);
+            result.spreadMs = std::sqrt(var / static_cast<double>(intervals_.size()));
         }
         return result;
     }
 
     void reset() {
         taps_ = 0;
+        tapTimes_.clear();
         intervals_.clear();
         positions_.clear();
         snapped_.clear();
@@ -134,11 +163,9 @@ public:
     // jitter or output-latency error, unlike tap timestamps.
     bool snappedBeatFrames(double& out) const {
         if (positions_.size() < 3) return false;
-        for (bool snapped : snapped_) {
-            if (!snapped) return false;
-        }
         std::vector<double> diffs;
         for (std::size_t i = 1; i < positions_.size(); ++i) {
+            if (!snapped_[i] || !snapped_[i - 1]) continue;
             const double diff = positions_[i] - positions_[i - 1];
             if (diff > 0.0) diffs.push_back(diff);
         }
@@ -168,6 +195,8 @@ private:
     std::size_t taps_ = 0;
     uint32_t lastTimestamp_ = 0;
     std::vector<double> intervals_;
+    std::vector<double> tapTimes_;
+    uint32_t firstTimestamp_ = 0;
     std::vector<double> positions_;
     std::vector<bool> snapped_;
 };
@@ -221,6 +250,7 @@ struct BpmModel {
             // Snapped positions are in track frames, so this is already
             // the original BPM; no tempo% correction applies.
             value = kGridSampleRate * 60.0 / beatFrames;
+            r.snappedUsed = true;
         }
         if (!(value >= kBpmMin && value <= kBpmMax)) {
             r.updated = false;

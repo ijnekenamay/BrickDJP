@@ -171,7 +171,12 @@ void tapTempo(AppState& app, uint32_t eventMs) {
                                            snapped);
     if (result.updated) {
         syncBpm(app);
-        app.status = result.confirmed ? "TAP BPM SET" : "TAP BPM (PROVISIONAL)";
+        char buffer[64];
+        std::snprintf(buffer, sizeof(buffer), "TAP BPM %s  +/-%d MS%s",
+                      result.confirmed ? "SET" : "(PROVISIONAL)",
+                      static_cast<int>(result.spreadMs + 0.5),
+                      result.snappedUsed ? "  SNAP" : "");
+        app.status = buffer;
     }
 }
 
