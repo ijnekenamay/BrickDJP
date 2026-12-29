@@ -93,7 +93,6 @@ struct AppState {
     double bpm = 0.0;
     double originalBpm = 0.0;
     double tempoPercent = 0.0;
-    int keyShiftSemitones = 0;
     float bend = 0.0f;
     float stickBend = 0.0f;
     bool stickFaderPickedUp = false;

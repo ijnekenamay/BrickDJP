@@ -1399,19 +1399,6 @@ void dispatchDeckAction(AppState& app, InputAction action, InputButton mapped,
         case InputAction::Tap: tapTempo(app, timestampMs); break;
         case InputAction::Quantize: toggleQuantize(app); break;
         case InputAction::ReturnToStart: returnToStart(app); break;
-        case InputAction::KeyDown: case InputAction::KeyUp:
-        case InputAction::KeyReset: {
-            if (action == InputAction::KeyReset) app.keyShiftSemitones = 0;
-            else app.keyShiftSemitones = std::clamp(
-                app.keyShiftSemitones +
-                    (action == InputAction::KeyUp ? 1 : -1), -6, 6);
-            app.audio.setPitchSemitones(app.keyShiftSemitones);
-            app.status = "KEY SHIFT " +
-                std::string(app.keyShiftSemitones > 0 ? "+" : "") +
-                std::to_string(app.keyShiftSemitones) + " ST" +
-                (app.masterTempo ? "" : " (MT ON TO HEAR)");
-            break;
-        }
         case InputAction::WaveZoomIn: case InputAction::WaveZoomOut: {
             static constexpr int kZoomBeats[] = {8, 16, 32, 64};
             app.waveformZoomIndex = std::clamp(

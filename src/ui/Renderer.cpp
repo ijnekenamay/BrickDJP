@@ -1290,12 +1290,6 @@ void drawDeck(AppState& app) {
     const std::string hotCueName = app.hotCuePage == 0 ? "HOT CUE A-D" : "HOT CUE E-H";
     drawBadge(app, SDL_Rect{888, kChipY, 122, kChipHeight}, hotCueName,
               kStyle.red, true, true);
-    if (app.keyShiftSemitones != 0) {
-        drawBadge(app, SDL_Rect{440, kChipY + kChipHeight + 4, 150, 30},
-                  "KEY " + std::string(app.keyShiftSemitones > 0 ? "+" : "") +
-                      std::to_string(app.keyShiftSemitones) + " ST",
-                  gAccent, true);
-    }
     const bool loadFailureShown = !app.loadFailure.empty() &&
         static_cast<int32_t>(app.loadFailureUntilMs - SDL_GetTicks()) > 0;
     if (loadFailureShown) {
