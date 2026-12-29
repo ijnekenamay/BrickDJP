@@ -150,7 +150,6 @@ void drawTuner(AppState& app);
 void drawSettings(AppState& app);
 void drawNoticeOverlay(AppState& app, const char* title, const std::string& body);
 void drawThemeOverlay(AppState& app);
-void drawListFooter(AppState& app, const std::string& text);
 
 } // namespace ui_internal
 } // namespace brickdjp

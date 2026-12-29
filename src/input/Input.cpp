@@ -1887,6 +1887,10 @@ void handleControllerAxis(AppState& app, const SDL_ControllerAxisEvent& event) {
     if (app.browsing) return;
     if (event.axis == SDL_CONTROLLER_AXIS_LEFTX) {
         if (app.functionDown) {
+            if (app.stickBend != 0.0f) {
+                app.stickBend = 0.0f;
+                updateRate(app);
+            }
             // Function + left stick: coarse seek (previous behaviour).
             if (std::abs(static_cast<int>(event.value)) > 14000 &&
                 app.audio.frames()) {

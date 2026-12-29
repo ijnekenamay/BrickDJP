@@ -155,13 +155,6 @@ void drawListHeader(AppState& app, const std::string& title,
          kBrowserHeaderHeight - 1, kStyle.hairline);
 }
 
-void drawListFooter(AppState& app, const std::string& text) {
-    const int y = kHeight - kBrowserTabHeight;
-    fillRect(app.renderer, 0, y, kWidth, kBrowserTabHeight, kStyle.background);
-    line(app.renderer, 0, y, kWidth - 1, y, kStyle.hairline);
-    drawTextBox(app, SDL_Rect{16, y, 992, kBrowserTabHeight}, text,
-                kStyle.label, FontRole::Label, TextAlign::Center, true);
-}
 
 void drawListRow(AppState& app, int row, const std::string& name,
                  const std::string& type, bool selected, bool accentName,
@@ -203,7 +196,6 @@ void drawPlaylistList(AppState& app) {
                     app.error.empty() ? kStyle.label : kStyle.red,
                     FontRole::Track, TextAlign::Center, true);
     }
-    drawListFooter(app, "A OPEN   X NEW   SELECT FILES   B BACK   START CLOSE");
 }
 
 void drawPlaylistTracks(AppState& app) {
@@ -238,9 +230,6 @@ void drawPlaylistTracks(AppState& app) {
         drawTextBox(app, SDL_Rect{48, 620, 920, 36}, app.error,
                     kStyle.red, FontRole::Label, TextAlign::Center, true);
     }
-    drawListFooter(app, app.playlistMoveMode
-        ? "MOVE MODE: UP/DOWN REORDER   Y DONE   B BACK"
-        : "A LOAD   X REMOVE   Y MOVE   SELECT FILES   B PLAYLISTS");
 }
 
 void drawAddToPlaylist(AppState& app) {
@@ -266,7 +255,6 @@ void drawAddToPlaylist(AppState& app) {
                         index == app.addPlaylistSelected, false);
         }
     }
-    drawListFooter(app, "A ADD   B CANCEL");
 }
 
 void drawBrowser(AppState& app) {
@@ -499,9 +487,6 @@ void drawSettings(AppState& app) {
             drawTextBox(app, SDL_Rect{16, 656, 992, 34}, app.keyMapMessage,
                         gAccent, FontRole::Label, TextAlign::Center, true);
         }
-        drawListFooter(app, app.keyMapListening
-            ? "PRESS BUTTON / R-STICK / L2 / R2   FN+START CANCEL"
-            : "A REMAP   Y RESET ONE   L1/R1 PAGE   B BACK");
         return;
     }
     if (app.settingsPage == SettingsPage::Help) {
@@ -521,7 +506,6 @@ void drawSettings(AppState& app) {
                         i % 2 ? kStyle.label : kStyle.text,
                         FontRole::Button, TextAlign::Left, true);
         }
-        drawListFooter(app, "B BACK TO SETTINGS");
         return;
     }
     if (app.settingsPage == SettingsPage::About) {
@@ -538,7 +522,6 @@ void drawSettings(AppState& app) {
         drawTextBox(app, SDL_Rect{64, 470, 896, 54},
                     "PLAYLISTS: music/playlists/*.m3u8",
                     kStyle.label, FontRole::Button, TextAlign::Center, true);
-        drawListFooter(app, "B BACK TO SETTINGS");
         return;
     }
 
@@ -596,7 +579,6 @@ void drawSettings(AppState& app) {
         static_cast<int>(names.size()))
         drawTextBox(app, SDL_Rect{960, 660, 48, 36}, "v", gAccent,
                     FontRole::Track, TextAlign::Center);
-    drawListFooter(app, "UP/DOWN SELECT   LEFT/RIGHT CHANGE   A OPEN   B BACK");
 }
 
 void drawNoticeOverlay(AppState& app, const char* title, const std::string& body) {
