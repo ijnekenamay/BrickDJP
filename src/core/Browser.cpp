@@ -133,10 +133,12 @@ BrowserListing scanDirectory(fs::path directory, const std::atomic<uint64_t>& se
             result.error = "CANNOT READ FOLDER ENTRY: " + typeError.message();
             return result;
         }
+        const std::string filename = it->path().filename().u8string();
+        if (filename.rfind("._", 0) == 0) continue;  // macOS AppleDouble
         const bool playlist = regular && isPlaylistFile(it->path());
         if (folder || (regular && (audioFile(it->path()) || playlist))) {
             result.entries.push_back(makeBrowserEntry(
-                it->path().filename().u8string(), folder, playlist));
+                filename, folder, playlist));
         }
     }
     if (ec) {
