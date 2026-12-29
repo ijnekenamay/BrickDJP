@@ -78,6 +78,12 @@ public:
     void setEqSettings(const EqSettings& settings) noexcept;
     // 0 = off, 1 = low (about -89 dBFS RMS), 2 = high (about -76 dBFS RMS)
     void setDacKeepAlive(int level) noexcept;
+    // Momentary beat click for grid checking; only while held.
+    void setBeatClick(bool enabled, double bpm, double phaseFrames) noexcept {
+        clickBpm_.store(bpm, std::memory_order_relaxed);
+        clickPhase_.store(phaseFrames, std::memory_order_relaxed);
+        clickEnabled_.store(enabled, std::memory_order_relaxed);
+    }
     int dacKeepAlive() const noexcept;
     void setTestSignalSettings(const TestSignalSettings& settings) noexcept;
     bool testSignalActive() const noexcept;
@@ -123,6 +129,11 @@ private:
     std::atomic<float> outputPeakSnapshot_{0.0f};
     std::atomic<float> limiterReductionSnapshot_{0.0f};
     std::atomic<int> dacKeepAlive_{0};
+    std::atomic<bool> clickEnabled_{false};
+    std::atomic<double> clickBpm_{0.0};
+    std::atomic<double> clickPhase_{0.0};
+    int clickRemaining_ = 0;
+    int64_t lastClickBeat_ = -1;
     uint32_t keepAliveNoiseState_ = 0x9e3779b9U;
     std::size_t blockOffset_ = 0;
     std::size_t pendingAdvance_ = 0;

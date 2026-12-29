@@ -579,12 +579,12 @@ void drawSettings(AppState& app) {
         return;
     }
 
-    const std::array<std::string, 12> names{{
+    const std::array<std::string, 13> names{{
         "Playlists", "Club Sound Tuner", "Key Map", "Theme", "Tempo Range",
         "Quantize", "Master Tempo", "Controls / Help", "About",
-        "Multi-Res Stretch", "DAC Keep Alive", "Quit",
+        "Multi-Res Stretch", "DAC Keep Alive", "Latency Offset", "Quit",
     }};
-    const std::array<std::string, 12> values{{
+    const std::array<std::string, 13> values{{
         "OPEN",
         eqPresetName(app.eqSettings.preset),
         "OPEN",
@@ -595,7 +595,8 @@ void drawSettings(AppState& app) {
         app.quantize ? "ON" : "OFF",
         app.masterTempo ? "ON" : "OFF",
         "OPEN", "OPEN", app.multiResStretch ? "ON" : "OFF",
-        app.dacKeepAlive == 0 ? "OFF" : app.dacKeepAlive == 1 ? "LOW" : "HIGH", "HOLD A",
+        app.dacKeepAlive == 0 ? "OFF" : app.dacKeepAlive == 1 ? "LOW" : "HIGH",
+        std::to_string(app.latencyOffsetMs) + " MS", "HOLD A",
     }};
     constexpr int kVisibleSettings = 8;
     constexpr int kSettingsRowHeight = 78;
@@ -611,7 +612,7 @@ void drawSettings(AppState& app) {
             drawButtonBase(app.renderer, 12, y, 988, 70, gAccent, true, false);
             drawLed(app.renderer, 32, y + 35, gAccent, true);
         }
-        const Color nameColor = i == 11 ? kStyle.red :
+        const Color nameColor = i == 12 ? kStyle.red :
             (selected ? kStyle.text : kStyle.label);
         drawTextBox(app, SDL_Rect{64, y, 560, 70}, names[i], nameColor,
                     FontRole::Track, TextAlign::Left, true);
@@ -619,7 +620,7 @@ void drawSettings(AppState& app) {
                     selected ? gAccent : kStyle.label,
                     FontRole::Track, TextAlign::Right, true);
         line(app.renderer, 12, y + 74, 1000, y + 74, kStyle.hairline);
-        if (i == 11 && app.quitHolding) {
+        if (i == 12 && app.quitHolding) {
             const uint32_t elapsed = SDL_GetTicks() - app.quitHoldStartMs;
             const int width = static_cast<int>(
                 988 * std::min<uint32_t>(elapsed, 1000U) / 1000U);

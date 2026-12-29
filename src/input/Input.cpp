@@ -164,7 +164,7 @@ void tapTempo(AppState& app, uint32_t eventMs) {
     bool snapped = false;
     if (app.audio.playing()) {
         position = tapSongPosition(currentPosition(app), SDL_GetTicks(), eventMs,
-                                   effectiveRate(app), kOutputLatencyMs);
+                                   effectiveRate(app), app.latencyOffsetMs);
         snapped = snapTapToOnset(app, *position);
     }
     const auto result = app.bpmModel.tapAt(eventMs, position, app.tempoPercent,
@@ -254,7 +254,10 @@ void activateHotCue(AppState& app, int slot, bool remove) {
         markCuesDirty(app);
         app.status = "HOT CUE CLEARED";
     } else if (cue < 0) {
-        cue = static_cast<int64_t>(quantizedPosition(app, currentPosition(app)));
+        const int64_t corrected = static_cast<int64_t>(currentPosition(app)) -
+            static_cast<int64_t>(app.latencyOffsetMs) * 48;
+        cue = static_cast<int64_t>(quantizedPosition(
+            app, static_cast<uint64_t>(std::max<int64_t>(0, corrected))));
         updateWarmTargets(app);
         markCuesDirty(app);
         app.status = "HOT CUE STORED";
@@ -539,7 +542,7 @@ void loadPlaylistTrack(AppState& app) {
     }
 }
 
-constexpr int kSettingsItemCount = 12;
+constexpr int kSettingsItemCount = 13;
 constexpr int kKeyMapVisibleRows = 8;
 
 
@@ -778,6 +781,12 @@ void settingsAdjust(AppState& app, int direction) {
             app.status = app.dacKeepAlive == 0 ? "DAC KEEP ALIVE OFF"
                 : app.dacKeepAlive == 1 ? "DAC KEEP ALIVE LOW"
                                         : "DAC KEEP ALIVE HIGH";
+            break;
+        case 11:
+            app.latencyOffsetMs = std::clamp(
+                app.latencyOffsetMs + direction * 5, -50, 50);
+            app.status = "LATENCY OFFSET " +
+                         std::to_string(app.latencyOffsetMs) + " MS";
             break;
         default: break;
     }
@@ -1844,6 +1853,12 @@ void handleControllerAxis(AppState& app, const SDL_ControllerAxisEvent& event) {
                                        event.timestamp);
             }
             app.leftTriggerDown = pressed;
+            // Momentary beat click: hold Function+L2. Never latches,
+            // so it cannot leak into a club output unnoticed.
+            app.audio.setBeatClick(
+                pressed && app.functionDown && app.bpmModel.set,
+                app.bpmModel.bpm,
+                static_cast<double>(app.bpmModel.phase));
         } else if (pressed && !app.rightTriggerDown) {
             app.rightTriggerDown = true;
             app.rightTriggerUsed = app.leftTriggerDown;

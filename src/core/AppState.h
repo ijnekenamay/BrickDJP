@@ -170,6 +170,7 @@ struct AppState {
     std::string keyMapMessage;
     bool multiResStretch = false;
     int dacKeepAlive = 0;  // 0 off, 1 low, 2 high
+    int latencyOffsetMs = 0;  // tap/hot-cue timing correction
     bool dacKeepAliveDirty = false;
     bool quitHolding = false;
     uint32_t quitHoldStartMs = 0;

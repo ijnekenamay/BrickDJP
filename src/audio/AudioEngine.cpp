@@ -454,6 +454,33 @@ void AudioEngine::processOutput32(const int16_t* input, int32_t* output,
 
 void AudioEngine::processOutput(int16_t* output, std::size_t frames) noexcept {
     eq_.process(output, frames);
+    if (clickEnabled_.load(std::memory_order_relaxed)) {
+        const double bpm = clickBpm_.load(std::memory_order_relaxed);
+        if (bpm > 0.0) {
+            const double beat = 48000.0 * 60.0 / bpm;
+            const double pos = static_cast<double>(
+                positionSnapshot_.load(std::memory_order_relaxed));
+            const int64_t beatIndex = static_cast<int64_t>(
+                (pos - clickPhase_.load(std::memory_order_relaxed)) / beat);
+            if (beatIndex != lastClickBeat_) {
+                lastClickBeat_ = beatIndex;
+                clickRemaining_ = 1440;  // 30 ms
+            }
+        }
+    }
+    if (clickRemaining_ > 0) {
+        for (std::size_t i = 0; i < frames && clickRemaining_ > 0; ++i) {
+            const float env = clickRemaining_ / 1440.0f;
+            const int16_t click = static_cast<int16_t>(
+                ((clickRemaining_ % 48) < 24 ? 1 : -1) * 6000 * env);
+            for (std::size_t ch = 0; ch < kChannels; ++ch) {
+                const int mixed = output[i * kChannels + ch] + click;
+                output[i * kChannels + ch] = static_cast<int16_t>(
+                    std::clamp(mixed, -32768, 32767));
+            }
+            --clickRemaining_;
+        }
+    }
     const int keepAliveLevel = dacKeepAlive_.load(std::memory_order_relaxed);
     if (keepAliveLevel > 0) {
         // Some USB DACs auto-mute on digital silence and take 0.5-1 s to
