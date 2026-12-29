@@ -509,19 +509,73 @@ void drawSettings(AppState& app) {
         return;
     }
     if (app.settingsPage == SettingsPage::About) {
-        drawTextBox(app, SDL_Rect{64, 120, 896, 90}, "BrickDJP",
+        drawTextBox(app, SDL_Rect{64, 100, 560, 90}, "BrickDJP",
                     gAccent, FontRole::Time, TextAlign::Center);
-        drawTextBox(app, SDL_Rect{64, 230, 896, 54}, "VERSION 0.1.0",
+        drawTextBox(app, SDL_Rect{64, 200, 560, 54}, "VERSION 0.5.0",
                     kStyle.text, FontRole::Button, TextAlign::Center);
-        drawTextBox(app, SDL_Rect{64, 310, 896, 54},
-                    "SINGLE-DECK DJ PLAYER FOR TRIMUI BRICK PRO",
+        drawTextBox(app, SDL_Rect{64, 270, 560, 54},
+                    "SINGLE-DECK DJ PLAYER",
                     kStyle.label, FontRole::Button, TextAlign::Center, true);
-        drawTextBox(app, SDL_Rect{64, 390, 896, 54},
-                    "WAV / AIFF / MP3 / FLAC / M4A / AAC",
-                    kStyle.label, FontRole::Button, TextAlign::Center);
-        drawTextBox(app, SDL_Rect{64, 470, 896, 54},
-                    "PLAYLISTS: music/playlists/*.m3u8",
+        drawTextBox(app, SDL_Rect{64, 330, 560, 54},
+                    "FOR TRIMUI BRICK PRO",
                     kStyle.label, FontRole::Button, TextAlign::Center, true);
+        drawTextBox(app, SDL_Rect{64, 420, 560, 40},
+                    "Found a bug? Please open an issue",
+                    kStyle.text, FontRole::Label, TextAlign::Center, true);
+        drawTextBox(app, SDL_Rect{64, 465, 560, 40},
+                    "on GitHub. Scan the QR code.",
+                    kStyle.text, FontRole::Label, TextAlign::Center, true);
+        drawTextBox(app, SDL_Rect{64, 540, 560, 40},
+                    "github.com/ijnekenamay/BrickDJP",
+                    gAccent, FontRole::Label, TextAlign::Center, true);
+    // QR code for https://github.com/ijnekenamay/BrickDJP
+    static constexpr const char* kRepoQr[] = {
+        "11111110100110011011101111111",
+        "10000010100110001110101000001",
+        "10111010001001011010101011101",
+        "10111010101110100101001011101",
+        "10111010010101111001001011101",
+        "10000010010000000101001000001",
+        "11111110101010101010101111111",
+        "00000000100100110111100000000",
+        "10110111011011101110001001011",
+        "11111001000010101011101110001",
+        "10101111111000101110010100110",
+        "10110000000101001011011010001",
+        "10101110010010000101000001100",
+        "11011101101001111001001000111",
+        "01101011000110101111101000111",
+        "11011000000001000011111110010",
+        "01110110111110001011100011010",
+        "01010101111011010000000101110",
+        "10010011001010010010101110100",
+        "00000100100010010110001110100",
+        "01011010001001001110111111100",
+        "00000000101101111110100011111",
+        "11111110110001001111101011010",
+        "10000010110100010010100011010",
+        "10111010010010100100111110100",
+        "10111010101001110101010111001",
+        "10111010101010000000100100101",
+        "10000010000000110000110101010",
+        "11111110100100111011111000010",
+    };
+        constexpr int kQrModules = 29;
+        constexpr int kQrScale = 10;
+        constexpr int kQrSize = kQrModules * kQrScale;
+        const int qrX = 680;
+        const int qrY = 170;
+        fillRect(app.renderer, qrX - 20, qrY - 20, kQrSize + 40, kQrSize + 40,
+                 kStyle.text);
+        for (int row = 0; row < kQrModules; ++row) {
+            for (int col = 0; col < kQrModules; ++col) {
+                if (kRepoQr[row][col] == '1') {
+                    fillRect(app.renderer, qrX + col * kQrScale,
+                             qrY + row * kQrScale, kQrScale, kQrScale,
+                             kStyle.background);
+                }
+            }
+        }
         return;
     }
 
