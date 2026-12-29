@@ -189,3 +189,8 @@ UI), and tools/analyze_perf.py to summarize perf.log against the
   empty): steady-state playback is not the bottleneck, seek/warm
   bursts are. Prioritize warm scheduling (defer/pace warm renders
   while the ring is low) before heavier DSP.
+
+## ライブラリ連携（2026-12-29 追加）
+- m3u8＋メタデータ（サイドカー）方式で、PC側の小さい編集アプリを提供する案
+- 編集はPCアプリ、BrickDJPは読み込み専用。Rekordbox/Mixxx等のDB対応は見送り
+- メタデータ項目候補: ホットキュー、メモリーキュー、BPM/グリッド、キー、コメント
