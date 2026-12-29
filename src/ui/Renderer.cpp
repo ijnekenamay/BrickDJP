@@ -1362,33 +1362,6 @@ void drawDeck(AppState& app) {
     }
 }
 
-void drawControlLegend(AppState& app) {
-    SDL_Renderer* renderer = app.renderer;
-    if (app.functionDown || (!app.browsing && app.leftTriggerDown)) {
-        const SDL_Rect legend{8, 740, 1008, 24};
-        fillRect(renderer, legend.x, legend.y, legend.w, legend.h, kStyle.background);
-        std::string text;
-        if (app.functionDown && !app.leftTriggerDown) {
-            const KeyBinding* tuner =
-                findActionBinding(app.keyMap, InputAction::Tuner);
-            const KeyBinding* settings =
-                findActionBinding(app.keyMap, InputAction::Settings);
-            const KeyBinding* browse =
-                findActionBinding(app.keyMap, InputAction::Browse);
-            text = "TUNER " + (tuner ? keyBindingLabel(*tuner) : "?") +
-                   "   SETTINGS " +
-                   (settings ? keyBindingLabel(*settings) : "?") +
-                   "   BROWSER " + (browse ? keyBindingLabel(*browse) : "?");
-        } else {
-            const char first = app.hotCuePage == 0 ? 'A' : 'E';
-            text = app.functionDown ? "FN+L2 DELETE: " : "L2 HOT CUE: ";
-            text += "A=" + std::string(1, first) + "  B=" + std::string(1, first + 1) +
-                    "  X=" + std::string(1, first + 2) + "  Y=" + std::string(1, first + 3);
-        }
-        drawTextBox(app, legend, text, kStyle.text, FontRole::Label, TextAlign::Center);
-    }
-}
-
 std::vector<fs::path> fontCandidates(const std::string& filename,
                                      bool includeOverride = false) {
     std::vector<fs::path> candidates;
@@ -1520,8 +1493,6 @@ void renderFrame(AppState& app, bool present) {
     else if (app.settingsOpen) drawSettings(app);
     else if (app.browsing) drawBrowser(app);
     else drawDeck(app);
-    if (!app.browsing && !app.settingsOpen && !app.tunerOpen)
-        drawControlLegend(app);
     if (static_cast<int32_t>(app.themeOverlayUntilMs - SDL_GetTicks()) > 0) {
         drawThemeOverlay(app);
     } else if (!app.browsing && !app.settingsOpen && !app.tunerOpen &&
