@@ -194,3 +194,5 @@ UI), and tools/analyze_perf.py to summarize perf.log against the
 - m3u8＋メタデータ（サイドカー）方式で、PC側の小さい編集アプリを提供する案
 - 編集はPCアプリ、BrickDJPは読み込み専用。Rekordbox/Mixxx等のDB対応は見送り
 - メタデータ項目候補: ホットキュー、メモリーキュー、BPM/グリッド、キー、コメント
+- Audacityプラグイン案は見送り（Nyquist/VSTでは対話的キュー編集不可）。
+  独自ミニアプリ（m3u8＋メタデータ編集）で進める方針（2026-12-29）
