@@ -1,4 +1,5 @@
 #include "core/BpmGrid.h"
+#include "core/GridRefine.h"
 #include "core/BpmStore.h"
 
 #include <cmath>
@@ -258,6 +259,18 @@ void testSnappedTaps() {
           "mixed snapped/unsnapped still near 120");
 }
 
+void testGridRefine() {
+    std::vector<float> onset(300 * 60, 0.0f);
+    const double beat = 48000.0 * 60.0 / 128.0;
+    for (double pos = 10000.0; pos < 48000.0 * 60.0; pos += beat) {
+        const std::size_t i = static_cast<std::size_t>(pos / 160.0 + 0.5);
+        if (i < onset.size()) onset[i] = 1.0f;
+    }
+    const auto r = brickdjp::refineGrid(onset, 160.0, 126.0, 5000.0);
+    check(r.refined && near(r.bpm, 128.0, 0.1), "grid refine bpm");
+    check(near(r.phaseFrames, 10000.0, 500.0), "grid refine phase");
+}
+
 int main() {
     testTapBasics();
     testJitterAndOutlier();
@@ -269,6 +282,7 @@ int main() {
     testCorrections();
     testFormat();
     testStore();
+    testGridRefine();
     if (failures) return 1;
     std::puts("bpm tap tests passed");
     return 0;

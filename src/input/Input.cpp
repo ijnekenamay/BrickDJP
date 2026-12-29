@@ -1,5 +1,6 @@
 #include "input/Input.h"
 
+#include "core/GridRefine.h"
 #include "core/TrackLoader.h"
 #include "core/themes.h"
 
@@ -132,7 +133,7 @@ bool snapTapToOnset(const AppState& app, int64_t& position) {
     const auto& points = *app.detailWaveform;
     constexpr double framesPerPoint =
         kAudioRate / static_cast<double>(kDetailPointsPerSecond);
-    constexpr int64_t windowPoints = 27;  // ~90 ms each side
+    constexpr int64_t windowPoints = 36;  // ~120 ms each side
     const int64_t center = static_cast<int64_t>(
         static_cast<double>(position) / framesPerPoint);
     const int64_t first = std::max<int64_t>(2, center - windowPoints);
@@ -152,7 +153,7 @@ bool snapTapToOnset(const AppState& app, int64_t& position) {
             bestIndex = i;
         }
     }
-    if (bestIndex < 0 || bestScore < 20.0) return false;
+    if (bestIndex < 0 || bestScore < 14.0) return false;
     position = static_cast<int64_t>(
         static_cast<double>(bestIndex) * framesPerPoint);
     return true;
@@ -170,12 +171,33 @@ void tapTempo(AppState& app, uint32_t eventMs) {
                                            static_cast<int64_t>(app.cuePosition),
                                            snapped);
     if (result.updated) {
+        bool refined = false;
+        if (result.confirmed && app.detailWaveform &&
+            !app.detailWaveform->empty()) {
+            const auto& points = *app.detailWaveform;
+            std::vector<float> onset(points.size(), 0.0f);
+            for (std::size_t i = 2; i < points.size(); ++i) {
+                onset[i] = std::max(0, static_cast<int>(points[i].low) -
+                                           points[i - 2].low) +
+                           0.5f * std::max(0, static_cast<int>(points[i].mid) -
+                                                  points[i - 2].mid);
+            }
+            const auto grid = refineGrid(
+                onset, kAudioRate / static_cast<double>(kDetailPointsPerSecond),
+                app.bpmModel.bpm, static_cast<double>(app.bpmModel.phase));
+            if (grid.refined) {
+                app.bpmModel.bpm = grid.bpm;
+                app.bpmModel.phase = static_cast<int64_t>(grid.phaseFrames);
+                app.bpmModel.dirty = true;
+                refined = true;
+            }
+        }
         syncBpm(app);
         char buffer[64];
         std::snprintf(buffer, sizeof(buffer), "TAP BPM %s  +/-%d MS%s",
                       result.confirmed ? "SET" : "(PROVISIONAL)",
                       static_cast<int>(result.spreadMs + 0.5),
-                      result.snappedUsed ? "  SNAP" : "");
+                      refined ? "  GRID" : (result.snappedUsed ? "  SNAP" : ""));
         app.status = buffer;
     }
 }
