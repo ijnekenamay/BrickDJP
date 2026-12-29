@@ -25,7 +25,7 @@ struct Color {
 
 struct UiStyle {
     std::array<int, 18> fontSizes{{
-        16, 20, 32, 78, 44, 190, 160, 145, 104, 90, 78, 88, 72, 32, 88, 64, 40, 16
+        22, 28, 36, 78, 48, 190, 160, 145, 104, 90, 78, 88, 72, 32, 88, 64, 40, 22
     }};
     int shadowOffset = 4;
     int pressedOffset = 2;
