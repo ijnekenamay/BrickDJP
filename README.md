@@ -1,10 +1,17 @@
 # BrickDJP
 
 A high-contrast, controller-first single-deck DJ player for Trimui Brick Pro
-and Knulli (1024x768, 48 kHz stereo). Built for professional use: readable
-at a glance, instant hot cues, and clean pitch/tempo processing.
+and Knulli (1024x768, 48 kHz stereo). Early release, in active
+development: readable at a glance, instant hot cues, and clean
+pitch/tempo processing. Aiming for professional use, not there yet.
 
 ![Playing](docs/images/ui-playing.png)
+
+## Install
+
+Download `BrickDJP.zip` from the latest release and extract it into the
+PortMaster folder on your device. Put music files under `brickdjp/music/`.
+Launch BrickDJP from PortMaster.
 
 ## Features
 
@@ -15,8 +22,8 @@ at a glance, instant hot cues, and clean pitch/tempo processing.
   loops, beat jump, return to first beat. Hot cues, loops, BPM and waveform
   data are cached per track.
 - Tempo: +/-6/10/16% and Wide ranges, pitch bend, tap tempo with onset
-  snapping (no automatic BPM detection), quantize, key shift +/-6 semitones
-  (Master Tempo on).
+  snapping (no automatic BPM detection), quantize. Left stick: analog
+  pitch bend (left/right, +/-8%) and CDJ-style tempo fader (up/down).
 - Audio quality: band-limited sinc varispeed; Signalsmith Stretch spectral
   Master Tempo with transient layer, continuous tempo changes, optional
   multi-resolution band-split stretch (Settings, off by default), float

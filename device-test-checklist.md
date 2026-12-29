@@ -50,3 +50,9 @@
 ## 8. レイテンシー
 - ホットキュー連打後、log.txt の SEEK_LATENCY dispatch_to_apply_ms と warm= を送ってください
 - オーディオバッファ128化で音切れが増えていないか
+
+## 合格基準（数値）
+- 1時間再生でアンダーラン0
+- Hot Cue連打＋テンポ操作中もアンダーラン0
+- SEEK_LATENCY dispatch_to_apply_ms が概ね20ms以下
+- MT ON render_pct 定常35%以下

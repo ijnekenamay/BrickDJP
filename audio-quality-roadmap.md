@@ -4,7 +4,15 @@ Goal: professional-club-usable Master Tempo and varispeed on Trimui Brick Pro
 (Allwinner A133 Plus, quad Cortex-A53 up to 1.8 GHz, 1 GB RAM), without
 sacrificing the responsiveness that makes the deck playable.
 
-## Where we are (2026-12-27, commit 76ef9f9)
+## Where we are (2026-12-30, v0.5.1)
+
+Phase 0-6 implemented 2026-12-28; device verdicts still pending for
+Phase 4 (multi-res A/B) and parts of Phase 2/3/6 feel. Key shift was
+removed 2026-12-30. Open concerns: MT tempo-change reflection delay
+(~1 s ring truncation) needs on-device measurement and shortening;
+warm re-render after tempo moves should wait for tempo to settle.
+
+## Where we were (2026-12-27, commit 76ef9f9)
 
 - Master Tempo ON: Signalsmith Stretch, block 4096 / interval 1024,
   split computation, -2 dB pre-stretch headroom, +2 dB makeup with soft knee.
