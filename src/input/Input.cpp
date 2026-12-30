@@ -160,6 +160,10 @@ bool snapTapToOnset(const AppState& app, int64_t& position) {
 }
 
 void tapTempo(AppState& app, uint32_t eventMs) {
+    if (app.bend != 0.0f || app.stickBend != 0.0f) {
+        app.status = "TAP DISABLED WHILE BENDING";
+        return;
+    }
     std::optional<int64_t> position;
     bool snapped = false;
     if (app.audio.playing()) {
