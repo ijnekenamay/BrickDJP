@@ -75,7 +75,13 @@ void adjustTempoStep(AppState& app, int direction, double step, bool repeat) {
                                    repeat, SDL_GetTicks());
     app.tempoDetentUntilMs = app.tempoState.detentUntilMs;
     app.tempoPercent = app.tempoState.percent;
-    if (changed) updateRate(app);
+    if (changed) {
+        if (app.bpmModel.tap.active()) {
+            app.bpmModel.tap.reset();
+            app.status = "TAP RESET: TEMPO CHANGED";
+        }
+        updateRate(app);
+    }
 }
 
 void setTempoRange(AppState& app, int index) {
@@ -1980,7 +1986,12 @@ void handleControllerAxis(AppState& app, const SDL_ControllerAxisEvent& event) {
         }
         app.stickFaderLastTarget = target;
         if (std::abs(target - app.tempoPercent) > 0.005) {
-            app.tempoPercent = target;
+            if (app.bpmModel.tap.active() &&
+        std::abs(target - app.tempoPercent) > 0.1) {
+        app.bpmModel.tap.reset();
+        app.status = "TAP RESET: TEMPO CHANGED";
+    }
+    app.tempoPercent = target;
             updateRate(app);
         }
     }

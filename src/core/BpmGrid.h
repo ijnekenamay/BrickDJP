@@ -92,6 +92,7 @@ public:
 
     // timestampMs is the SDL event timestamp. songPosition is the position in
     // the track at the tap, or nullopt when the deck is stopped.
+    bool active() const { return taps_ > 0; }
     Result tap(uint32_t timestampMs, std::optional<int64_t> songPosition,
                bool positionSnapped = false) {
         Result result;
