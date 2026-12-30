@@ -17,7 +17,7 @@ enum class InputAction : uint8_t {
     FineUp, FineDown, GridLeft, GridRight, BpmDown, BpmUp,
     BpmDouble, BpmHalf, DeleteA, DeleteB, DeleteC, DeleteD,
     ClearBpm, Settings, Tuner, Exit, None, ReturnToStart,
-    WaveZoomIn, WaveZoomOut
+    WaveZoomIn, WaveZoomOut, BeatClick
 };
 enum InputModifier : uint8_t {
     NoModifier = 0, FunctionModifier = 1, L2Modifier = 2, SelectModifier = 4
@@ -36,7 +36,8 @@ inline constexpr InputBinding kInputMap[] = {
     {0, InputButton::A, InputAction::Play, "A", "Play / pause", "Open folder / load track"},
     {0, InputButton::B, InputAction::Cue, "B", "Cue / hold to preview", "Parent folder / close"},
     {0, InputButton::X, InputAction::Tap, "X", "Tap BPM", "Add / create / remove"},
-    {0, InputButton::Y, InputAction::Quantize, "Y", "Toggle Quantize", "Move playlist track"},
+    {0, InputButton::Y, InputAction::BeatClick, "Y", "Beat click (hold)", "Move playlist track"},
+    {FunctionModifier, InputButton::Y, InputAction::Quantize, "Function + Y", "Toggle Quantize", "-"},
     {0, InputButton::Up, InputAction::TempoUp, "D-pad Up", "Tempo +", "Scroll up"},
     {0, InputButton::Down, InputAction::TempoDown, "D-pad Down", "Tempo -", "Scroll down"},
     {0, InputButton::Left, InputAction::JumpLeft, "D-pad Left", "Beat jump backward", "-"},
@@ -208,6 +209,7 @@ inline const char* inputActionName(InputAction action) {
         case InputAction::Cue: return "CUE PREVIEW";
         case InputAction::Tap: return "TAP BPM";
         case InputAction::Quantize: return "QUANTIZE";
+        case InputAction::BeatClick: return "BEAT CLICK";
         case InputAction::TempoUp: return "TEMPO +";
         case InputAction::TempoDown: return "TEMPO -";
         case InputAction::JumpLeft: return "BEAT JUMP BACK";

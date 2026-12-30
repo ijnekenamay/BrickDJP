@@ -1429,6 +1429,11 @@ void dispatchDeckAction(AppState& app, InputAction action, InputButton mapped,
         case InputAction::Cue: startCuePreview(app); break;
         case InputAction::Tap: tapTempo(app, timestampMs); break;
         case InputAction::Quantize: toggleQuantize(app); break;
+        case InputAction::BeatClick:
+            app.audio.setBeatClick(app.bpmModel.set, app.bpmModel.bpm,
+                                   static_cast<double>(app.bpmModel.phase));
+            app.status = "BEAT CLICK";
+            break;
         case InputAction::ReturnToStart: returnToStart(app); break;
         case InputAction::WaveZoomIn: case InputAction::WaveZoomOut: {
             static constexpr int kZoomBeats[] = {8, 16, 32, 64};
@@ -1723,6 +1728,8 @@ void handleControllerButton(AppState& app, SDL_GameControllerButton button, bool
                  cue->modifiers == 0 && cue->button == mapped))
                 endCuePreview(app);
             if (active == InputAction::ClearBpm) cancelBpmClearHold(app);
+            if (active == InputAction::BeatClick)
+                app.audio.setBeatClick(false, 0.0, 0.0);
             if (active == InputAction::TempoUp ||
                 active == InputAction::FineUp) stopDpadHold(app, true);
             if (active == InputAction::TempoDown ||
