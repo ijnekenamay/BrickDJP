@@ -42,7 +42,7 @@ namespace fs = std::filesystem;
 Color gAccent{255, 154, 31};
 Color gWaveLow{30, 75, 255};
 Color gWaveMid{255, 154, 31};
-Color gWaveHigh{255, 255, 255};
+Color gWaveHigh{80, 200, 255};
 
 void applyTheme(int index) {
     const Theme& theme = kThemes[wrapThemeIndex(index)];
@@ -1145,18 +1145,18 @@ void drawWaveform(AppState& app, int x, int y, int width, int height, bool overv
                              !app.detailWaveform->empty();
     if (detailReady) {
         drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
-                       position, windowFrames, &DetailPoint::low, gWaveLow);
+                       position, windowFrames, &DetailPoint::high, gWaveHigh);
         drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
                        position, windowFrames, &DetailPoint::mid, gWaveMid);
         drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
-                       position, windowFrames, &DetailPoint::high, gWaveHigh);
+                       position, windowFrames, &DetailPoint::low, gWaveLow);
     } else {
         drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
-                     position, duration, windowFrames, &WavePoint::low, gWaveLow);
+                     position, duration, windowFrames, &WavePoint::high, gWaveHigh);
         drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
                      position, duration, windowFrames, &WavePoint::mid, gWaveMid);
         drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
-                     position, duration, windowFrames, &WavePoint::high, gWaveHigh);
+                     position, duration, windowFrames, &WavePoint::low, gWaveLow);
     }
     line(app.renderer, x, y + plotHeight / 2, x + width - 1,
          y + plotHeight / 2, kStyle.waveformCenter);

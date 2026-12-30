@@ -25,12 +25,12 @@ constexpr uint32_t kOutputRate = 48000;
 constexpr uint64_t kChunkFrames = 4096;
 // One-pole split points: low < kLowSplitHz < mid < kHighSplitHz < high.
 constexpr double kLowSplitHz = 250.0;
-constexpr double kHighSplitHz = 2500.0;
+constexpr double kHighSplitHz = 6000.0;
 constexpr double kPi = 3.14159265358979323846;
 // Peaks are square-root compressed, then scaled per band so quiet bands show.
 constexpr float kLowGain = 1.0f;
-constexpr float kMidGain = 2.0f;
-constexpr float kHighGain = 3.0f;
+constexpr float kMidGain = 1.4f;
+constexpr float kHighGain = 1.6f;
 constexpr char kCacheMagic[4] = {'B', 'D', 'J', 'W'};
 constexpr std::size_t kHeaderBytes = 36;
 
