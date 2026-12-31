@@ -28,7 +28,7 @@ Launch BrickDJP from PortMaster.
   Master Tempo with transient layer, continuous tempo changes, optional
   multi-resolution band-split stretch (Settings, off by default), float
   sinc sample-rate conversion, TPDF-dithered output. See
-  `audio-quality-roadmap.md`.
+  `docs/audio-quality-roadmap.md`.
 - Club Sound Tuner (Function + A): resident 5-band parametric EQ with
   presets, bypass, gain, soft limiter, and level-capped reference signals
   (noise, sweep, spot sine) for tuning a club PA.
@@ -40,7 +40,7 @@ Launch BrickDJP from PortMaster.
   about, hold-to-quit.
 - Reliability: transactional track loads, session restore, predecoded warm
   regions for instant cue/loop triggering, 30-second read-ahead ring, and a
-  `perf.log` performance record (see `device-test-checklist.md`).
+  `perf.log` performance record (see `docs/device-test-checklist.md`).
 
 ## Build
 
