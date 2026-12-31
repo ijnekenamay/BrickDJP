@@ -519,15 +519,15 @@ void drawSettings(AppState& app) {
         drawTextBox(app, SDL_Rect{64, 330, 560, 54},
                     "FOR TRIMUI BRICK PRO",
                     kStyle.label, FontRole::Button, TextAlign::Center, true);
-        drawTextBox(app, SDL_Rect{64, 420, 560, 40},
+        drawTextBox(app, SDL_Rect{64, 410, 560, 54},
                     "Found a bug? Please open an issue",
-                    kStyle.text, FontRole::Label, TextAlign::Center, true);
-        drawTextBox(app, SDL_Rect{64, 465, 560, 40},
+                    kStyle.text, FontRole::Button, TextAlign::Center, true);
+        drawTextBox(app, SDL_Rect{64, 470, 560, 54},
                     "on GitHub. Scan the QR code.",
-                    kStyle.text, FontRole::Label, TextAlign::Center, true);
-        drawTextBox(app, SDL_Rect{64, 540, 560, 40},
+                    kStyle.text, FontRole::Button, TextAlign::Center, true);
+        drawTextBox(app, SDL_Rect{64, 545, 560, 54},
                     "github.com/ijnekenamay/BrickDJP",
-                    gAccent, FontRole::Label, TextAlign::Center, true);
+                    gAccent, FontRole::Button, TextAlign::Center, true);
     // QR code for https://github.com/ijnekenamay/BrickDJP
     static constexpr const char* kRepoQr[] = {
         "11111110100110011011101111111",
