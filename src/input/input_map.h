@@ -65,7 +65,7 @@ inline constexpr InputBinding kInputMap[] = {
     {FunctionModifier, InputButton::L1, InputAction::BpmDown, "Function + L1", "BPM -0.01 (hold: -0.1)", "-"},
     {FunctionModifier, InputButton::R1, InputAction::BpmUp, "Function + R1", "BPM +0.01 (hold: +0.1)", "-"},
     {FunctionModifier, InputButton::X, InputAction::BpmDouble, "Function + X", "BPM x2", "-"},
-    {FunctionModifier, InputButton::Y, InputAction::BpmHalf, "Function + Y", "BPM /2", "-"},
+    {FunctionModifier, InputButton::L2, InputAction::BpmHalf, "Function + L2", "BPM /2", "-"},
     {FunctionModifier | L2Modifier, InputButton::A, InputAction::DeleteA, "Function + L2 + A", "Delete Hot Cue A / E", "-"},
     {FunctionModifier | L2Modifier, InputButton::B, InputAction::DeleteB, "Function + L2 + B", "Delete Hot Cue B / F", "-"},
     {FunctionModifier | L2Modifier, InputButton::X, InputAction::DeleteC, "Function + L2 + X", "Delete Hot Cue C / G", "-"},
