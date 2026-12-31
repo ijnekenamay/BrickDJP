@@ -1147,16 +1147,16 @@ void drawWaveform(AppState& app, int x, int y, int width, int height, bool overv
         drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
                        position, windowFrames, &DetailPoint::high, gWaveHigh);
         drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
-                       position, windowFrames, &DetailPoint::low, gWaveLow);
-        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
                        position, windowFrames, &DetailPoint::mid, gWaveMid);
+        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
+                       position, windowFrames, &DetailPoint::low, gWaveLow);
     } else {
         drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
                      position, duration, windowFrames, &WavePoint::high, gWaveHigh);
         drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
-                     position, duration, windowFrames, &WavePoint::low, gWaveLow);
-        drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
                      position, duration, windowFrames, &WavePoint::mid, gWaveMid);
+        drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
+                     position, duration, windowFrames, &WavePoint::low, gWaveLow);
     }
     line(app.renderer, x, y + plotHeight / 2, x + width - 1,
          y + plotHeight / 2, kStyle.waveformCenter);
