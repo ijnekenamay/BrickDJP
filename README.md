@@ -115,7 +115,7 @@ Settings > Key Map; browser/settings navigation stays fixed.
 | Function + L1 | BPM -0.01 (hold: -0.1) | - |
 | Function + R1 | BPM +0.01 (hold: +0.1) | - |
 | Function + X | BPM x2 | - |
-| Function + Y | BPM /2 | - |
+| Function + L2 | BPM /2 | - |
 | Function + L2 + A | Delete Hot Cue A / E | - |
 | Function + L2 + B | Delete Hot Cue B / F | - |
 | Function + L2 + X | Delete Hot Cue C / G | - |
