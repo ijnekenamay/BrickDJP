@@ -49,7 +49,7 @@ void applyTheme(int index) {
     gAccent = {theme.accent.r, theme.accent.g, theme.accent.b};
     gWaveLow = {theme.low.r, theme.low.g, theme.low.b};
     gWaveMid = {theme.mid.r, theme.mid.g, theme.mid.b};
-    gWaveHigh = {theme.high.r, theme.high.g, theme.high.b};
+    gWaveHigh = {theme.high.r, theme.high.g, theme.high.b, 90};
 }
 static_assert(kStyle.fontSizes.size() == static_cast<std::size_t>(FontRole::Count));
 constexpr std::array<const char*, static_cast<std::size_t>(IconKind::Count)> kIconFiles{{
