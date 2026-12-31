@@ -29,8 +29,8 @@ constexpr double kHighSplitHz = 2500.0;
 constexpr double kPi = 3.14159265358979323846;
 // Peaks are square-root compressed, then scaled per band so quiet bands show.
 constexpr float kLowGain = 1.0f;
-constexpr float kMidGain = 2.0f;
-constexpr float kHighGain = 3.0f;
+constexpr float kMidGain = 1.0f;
+constexpr float kHighGain = 1.0f;
 constexpr char kCacheMagic[4] = {'B', 'D', 'J', 'W'};
 constexpr std::size_t kHeaderBytes = 36;
 
