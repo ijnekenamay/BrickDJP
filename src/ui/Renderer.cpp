@@ -42,7 +42,7 @@ namespace fs = std::filesystem;
 Color gAccent{255, 154, 31};
 Color gWaveLow{30, 75, 255};
 Color gWaveMid{255, 154, 31};
-Color gWaveHigh{80, 200, 255};
+Color gWaveHigh{235, 240, 245};
 
 void applyTheme(int index) {
     const Theme& theme = kThemes[wrapThemeIndex(index)];
