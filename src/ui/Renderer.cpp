@@ -49,7 +49,7 @@ void applyTheme(int index) {
     gAccent = {theme.accent.r, theme.accent.g, theme.accent.b};
     gWaveLow = {theme.low.r, theme.low.g, theme.low.b};
     gWaveMid = {theme.mid.r, theme.mid.g, theme.mid.b};
-    gWaveHigh = {theme.high.r, theme.high.g, theme.high.b, 90};
+    gWaveHigh = {theme.high.r, theme.high.g, theme.high.b};
 }
 static_assert(kStyle.fontSizes.size() == static_cast<std::size_t>(FontRole::Count));
 constexpr std::array<const char*, static_cast<std::size_t>(IconKind::Count)> kIconFiles{{
@@ -1145,18 +1145,18 @@ void drawWaveform(AppState& app, int x, int y, int width, int height, bool overv
                              !app.detailWaveform->empty();
     if (detailReady) {
         drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
+                       position, windowFrames, &DetailPoint::high, gWaveHigh);
+        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
                        position, windowFrames, &DetailPoint::low, gWaveLow);
         drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
                        position, windowFrames, &DetailPoint::mid, gWaveMid);
-        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
-                       position, windowFrames, &DetailPoint::high, gWaveHigh);
     } else {
+        drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
+                     position, duration, windowFrames, &WavePoint::high, gWaveHigh);
         drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
                      position, duration, windowFrames, &WavePoint::low, gWaveLow);
         drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
                      position, duration, windowFrames, &WavePoint::mid, gWaveMid);
-        drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
-                     position, duration, windowFrames, &WavePoint::high, gWaveHigh);
     }
     line(app.renderer, x, y + plotHeight / 2, x + width - 1,
          y + plotHeight / 2, kStyle.waveformCenter);
