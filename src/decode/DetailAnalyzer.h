@@ -19,7 +19,7 @@ namespace brickdjp {
 // are rebuilt automatically.
 constexpr uint32_t kDetailPointsPerSecond = 300;
 // Bump when the point format or the analysis changes.
-constexpr uint32_t kDetailCacheVersion = 3;
+constexpr uint32_t kDetailCacheVersion = 4;
 constexpr uint64_t kMaxDetailPoints = kMaxTrackSeconds * kDetailPointsPerSecond;
 constexpr std::size_t kMaxDetailCacheFiles = 64;
 
