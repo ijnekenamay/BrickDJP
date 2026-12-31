@@ -47,9 +47,10 @@ Color gWaveHigh{235, 240, 245};
 void applyTheme(int index) {
     const Theme& theme = kThemes[wrapThemeIndex(index)];
     gAccent = {theme.accent.r, theme.accent.g, theme.accent.b};
-    gWaveLow = {theme.low.r, theme.low.g, theme.low.b};
-    gWaveMid = {theme.mid.r, theme.mid.g, theme.mid.b};
-    gWaveHigh = {theme.high.r, theme.high.g, theme.high.b};
+    // Translucent bands so all three layers stay visible where they overlap.
+    gWaveLow = {theme.low.r, theme.low.g, theme.low.b, 170};
+    gWaveMid = {theme.mid.r, theme.mid.g, theme.mid.b, 150};
+    gWaveHigh = {theme.high.r, theme.high.g, theme.high.b, 200};
 }
 static_assert(kStyle.fontSizes.size() == static_cast<std::size_t>(FontRole::Count));
 constexpr std::array<const char*, static_cast<std::size_t>(IconKind::Count)> kIconFiles{{
