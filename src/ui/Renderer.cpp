@@ -47,10 +47,9 @@ Color gWaveHigh{235, 240, 245};
 void applyTheme(int index) {
     const Theme& theme = kThemes[wrapThemeIndex(index)];
     gAccent = {theme.accent.r, theme.accent.g, theme.accent.b};
-    // Translucent bands so all three layers stay visible where they overlap.
-    gWaveLow = {theme.low.r, theme.low.g, theme.low.b, 170};
-    gWaveMid = {theme.mid.r, theme.mid.g, theme.mid.b, 150};
-    gWaveHigh = {theme.high.r, theme.high.g, theme.high.b, 200};
+    gWaveLow = {theme.low.r, theme.low.g, theme.low.b};
+    gWaveMid = {theme.mid.r, theme.mid.g, theme.mid.b};
+    gWaveHigh = {theme.high.r, theme.high.g, theme.high.b};
 }
 static_assert(kStyle.fontSizes.size() == static_cast<std::size_t>(FontRole::Count));
 constexpr std::array<const char*, static_cast<std::size_t>(IconKind::Count)> kIconFiles{{
@@ -1025,6 +1024,52 @@ void drawDetailBand(SDL_Renderer* renderer, const std::vector<DetailPoint>& poin
     }
 }
 
+
+Color mixBands(float low, float mid, float high) {
+    const float sum = low + mid + high;
+    if (sum <= 0.001f) return gWaveLow;
+    const auto channel = [&](Uint8 l, Uint8 m, Uint8 h) {
+        return static_cast<Uint8>(std::clamp(
+            (low * l + mid * m + high * h) / sum, 0.0f, 255.0f));
+    };
+    return {channel(gWaveLow.r, gWaveMid.r, gWaveHigh.r),
+            channel(gWaveLow.g, gWaveMid.g, gWaveHigh.g),
+            channel(gWaveLow.b, gWaveMid.b, gWaveHigh.b)};
+}
+
+void drawDominantDetail(SDL_Renderer* renderer,
+                        const std::vector<DetailPoint>& points,
+                        int x, int y, int width, int plotHeight,
+                        uint64_t position, double windowFrames) {
+    const int centerY = y + plotHeight / 2;
+    const double framesPerPoint = 48000.0 / kDetailPointsPerSecond;
+    const double windowLeft = static_cast<double>(position) - windowFrames / 2.0;
+    for (int column = 0; column < width; column += 2) {
+        const double leftFrame = windowLeft + windowFrames * column / width;
+        const double rightFrame = leftFrame + windowFrames * 2 / width;
+        if (rightFrame < 0.0) continue;
+        const std::size_t first = static_cast<std::size_t>(
+            std::max(0.0, leftFrame) / framesPerPoint);
+        if (first >= points.size()) break;
+        const std::size_t last = std::clamp<std::size_t>(
+            static_cast<std::size_t>(rightFrame / framesPerPoint), first,
+            points.size() - 1);
+        float low = 0, mid = 0, high = 0;
+        for (std::size_t i = first; i <= last; ++i) {
+            low = std::max(low, points[i].low / 255.0f);
+            mid = std::max(mid, points[i].mid / 255.0f);
+            high = std::max(high, points[i].high / 255.0f);
+        }
+        const float amp = std::max({low, mid, high});
+        const int halfHeight = std::clamp(
+            static_cast<int>(amp * (plotHeight - 4) * 0.5f),
+            1, std::max(1, plotHeight / 2 - 2));
+        setColor(renderer, mixBands(low, mid, high));
+        SDL_Rect rect{x + column, centerY - halfHeight, 2, 2 * halfHeight + 1};
+        SDL_RenderFillRect(renderer, &rect);
+    }
+}
+
 void drawWaveTags(AppState& app, int x, int y, int width, int height,
                   bool overview, uint64_t position, uint64_t duration,
                   double windowFrames) {
@@ -1145,12 +1190,8 @@ void drawWaveform(AppState& app, int x, int y, int width, int height, bool overv
     const bool detailReady = !overview && app.detailWaveform &&
                              !app.detailWaveform->empty();
     if (detailReady) {
-        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
-                       position, windowFrames, &DetailPoint::high, gWaveHigh);
-        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
-                       position, windowFrames, &DetailPoint::mid, gWaveMid);
-        drawDetailBand(app.renderer, *app.detailWaveform, x, y, width, plotHeight,
-                       position, windowFrames, &DetailPoint::low, gWaveLow);
+        drawDominantDetail(app.renderer, *app.detailWaveform, x, y, width,
+                           plotHeight, position, windowFrames);
     } else {
         drawWaveBand(app.renderer, app.waveform, x, y, width, plotHeight, overview,
                      position, duration, windowFrames, &WavePoint::high, gWaveHigh);
