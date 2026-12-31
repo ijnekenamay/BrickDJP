@@ -511,7 +511,7 @@ void drawSettings(AppState& app) {
     if (app.settingsPage == SettingsPage::About) {
         drawTextBox(app, SDL_Rect{64, 100, 560, 90}, "BrickDJP",
                     gAccent, FontRole::Time, TextAlign::Center);
-        drawTextBox(app, SDL_Rect{64, 200, 560, 54}, "VERSION 0.5.0",
+        drawTextBox(app, SDL_Rect{64, 200, 560, 54}, "VERSION 0.6.0",
                     kStyle.text, FontRole::Button, TextAlign::Center);
         drawTextBox(app, SDL_Rect{64, 270, 560, 54},
                     "SINGLE-DECK DJ PLAYER",
