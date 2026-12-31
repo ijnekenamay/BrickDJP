@@ -1470,6 +1470,13 @@ void dispatchDeckAction(AppState& app, InputAction action, InputButton mapped,
         case InputAction::Range: cycleTempoRange(app); break;
         case InputAction::Browse: resetInputState(app); openBrowser(app); break;
         case InputAction::Loop: cycleLoopController(app); break;
+        case InputAction::LoopClear:
+            app.loopIn = 0; app.loopOut = 0;
+            app.loopStage = LoopStage::None;
+            setLoop(app, 0, 0, false);
+            markCuesDirty(app);
+            app.status = "LOOP CLEARED";
+            break;
         case InputAction::LoopDouble: adjustLoopLengthController(app, true); break;
         case InputAction::LoopHalf: adjustLoopLengthController(app, false); break;
         case InputAction::JumpLess: case InputAction::JumpMore:

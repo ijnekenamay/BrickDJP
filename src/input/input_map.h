@@ -12,7 +12,7 @@ enum class InputButton : uint8_t {
 };
 enum class InputAction : uint8_t {
     Play, Cue, Tap, Quantize, TempoUp, TempoDown, JumpLeft, JumpRight,
-    BendDown, BendUp, HotA, HotB, HotC, HotD, Loop,
+    BendDown, BendUp, HotA, HotB, HotC, HotD, Loop, LoopClear,
     LoopDouble, LoopHalf, JumpLess, JumpMore, Page, Range, Browse,
     FineUp, FineDown, GridLeft, GridRight, BpmDown, BpmUp,
     BpmDouble, BpmHalf, DeleteA, DeleteB, DeleteC, DeleteD,
@@ -49,6 +49,7 @@ inline constexpr InputBinding kInputMap[] = {
     {L2Modifier, InputButton::B, InputAction::HotB, "L2 + B", "Hot Cue B / F", "-"},
     {L2Modifier, InputButton::X, InputAction::HotC, "L2 + X", "Hot Cue C / G", "-"},
     {L2Modifier, InputButton::Y, InputAction::HotD, "L2 + Y", "Hot Cue D / H", "-"},
+    {1, InputButton::R2, InputAction::LoopClear, "Function + R2", "Clear loop", "-"},
     {0, InputButton::R2, InputAction::Loop, "R2", "Loop IN / OUT / EXIT / RELOOP (release)", "Next group"},
     {0, InputButton::StickUp, InputAction::LoopDouble, "Right stick Up", "Loop length x2", "-"},
     {0, InputButton::StickDown, InputAction::LoopHalf, "Right stick Down", "Loop length /2", "-"},
@@ -221,6 +222,7 @@ inline const char* inputActionName(InputAction action) {
         case InputAction::HotC: return "HOT CUE C / G";
         case InputAction::HotD: return "HOT CUE D / H";
         case InputAction::Loop: return "LOOP";
+        case InputAction::LoopClear: return "LOOP CLEAR";
         case InputAction::LoopDouble: return "LOOP LENGTH x2";
         case InputAction::LoopHalf: return "LOOP LENGTH /2";
         case InputAction::JumpLess: return "JUMP BEATS -";
