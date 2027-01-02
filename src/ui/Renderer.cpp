@@ -1120,14 +1120,7 @@ void drawOverviewRuler(AppState& app, int x, int y, int width,
         const bool minuteMark = second % 60 == 0;
         const int tickHeight = minuteMark ? 10 : 5;
         line(app.renderer, tickX, rulerY, tickX, rulerY + tickHeight, kStyle.label);
-        if (minuteMark) {
-            const uint64_t remaining = durationSeconds > second
-                ? durationSeconds - second : 0;
-            const std::string label = "-" + formatTime(remaining * 48000).substr(0, 5);
-            const SDL_Rect labelBox{std::max(x, tickX - 40), rulerY + 1, 80, 18};
-            drawTextBox(app, labelBox, label, kStyle.label,
-                        FontRole::Tab, TextAlign::Center);
-        }
+
     }
 }
 
@@ -1278,18 +1271,21 @@ void drawDeck(AppState& app) {
     const std::string range = std::string("RANGE ") + kTempoRangeLabels[static_cast<std::size_t>(
         std::clamp(app.tempoRangeIndex, 0, static_cast<int>(kTempoRangeLabels.size()) - 1))];
     constexpr int kChipY = 222;
-    constexpr int kChipHeight = 54;
-    drawBadge(app, SDL_Rect{440, kChipY, 150, kChipHeight}, range,
+    constexpr int kChipHeight = 40;
+    drawBadge(app, SDL_Rect{440, kChipY, 170, kChipHeight}, range,
               gAccent, true);
-    drawBadge(app, SDL_Rect{596, kChipY, 104, kChipHeight},
+    drawBadge(app, SDL_Rect{616, kChipY, 120, kChipHeight},
               app.masterTempo ? "MT ON" : "MT OFF", gAccent, app.masterTempo);
     const bool quantizeOn = app.quantize && app.bpmModel.set;
-    drawBadge(app, SDL_Rect{706, kChipY, 176, kChipHeight},
+    drawBadge(app, SDL_Rect{742, kChipY, 268, kChipHeight},
               quantizeOn ? "QUANTIZE ON" : "QUANTIZE OFF",
               gAccent, quantizeOn);
     const std::string hotCueName = app.hotCuePage == 0 ? "HOT CUE A-D" : "HOT CUE E-H";
-    drawBadge(app, SDL_Rect{888, kChipY, 122, kChipHeight}, hotCueName,
+    drawBadge(app, SDL_Rect{440, kChipY + 46, 280, kChipHeight}, hotCueName,
               kStyle.red, true, true);
+    drawBadge(app, SDL_Rect{726, kChipY + 46, 284, kChipHeight},
+              "BEAT JUMP " + std::to_string(1 << std::clamp(app.beatJumpIndex, 0, 5)),
+              gAccent, true);
     const bool loadFailureShown = !app.loadFailure.empty() &&
         static_cast<int32_t>(app.loadFailureUntilMs - SDL_GetTicks()) > 0;
     if (loadFailureShown) {
@@ -1305,8 +1301,7 @@ void drawDeck(AppState& app) {
                     kStyle.red, FontRole::Micro);
     } else {
         drawTextBox(app, SDL_Rect{448, 282, 562, 24},
-                    "BEAT JUMP " + std::to_string(1 << std::clamp(app.beatJumpIndex, 0, 5)),
-                    kStyle.label, FontRole::Micro);
+                    "", kStyle.label, FontRole::Micro);
     }
     line(renderer, 0, kStyle.bpmPanelY + kStyle.bpmPanelHeight + 3,
          kWidth - 1, kStyle.bpmPanelY + kStyle.bpmPanelHeight + 3,
