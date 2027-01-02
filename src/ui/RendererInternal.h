@@ -38,8 +38,8 @@ struct UiStyle {
     int titleHeight = 104;
     int bpmPanelY = 110;
     int bpmPanelHeight = 196;
-    int detailWaveY = 316;
-    int detailWaveHeight = 210;
+    int detailWaveY = 324;
+    int detailWaveHeight = 202;
     int overviewY = 536;
     int overviewHeight = 100;
     int controlsY = 642;

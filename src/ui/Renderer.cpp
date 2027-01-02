@@ -1229,7 +1229,7 @@ void drawBadge(AppState& app, SDL_Rect box, const std::string& label,
                 active ? accent : offBorder);
     const Color text = outlineOnly || !active ? (active ? accent : kStyle.label)
                                                : kStyle.background;
-    drawTextBox(app, SDL_Rect{box.x + 3, box.y, box.w - 6, box.h},
+    drawTextBox(app, SDL_Rect{box.x + 3, box.y - 2, box.w - 6, box.h},
                 label, text, FontRole::Button, TextAlign::Center);
 }
 
