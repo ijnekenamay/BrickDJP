@@ -1272,18 +1272,18 @@ void drawDeck(AppState& app) {
         std::clamp(app.tempoRangeIndex, 0, static_cast<int>(kTempoRangeLabels.size()) - 1))];
     constexpr int kChipY = 222;
     constexpr int kChipHeight = 40;
-    drawBadge(app, SDL_Rect{440, kChipY, 170, kChipHeight}, range,
+    drawBadge(app, SDL_Rect{440, kChipY, 180, kChipHeight}, range,
               gAccent, true);
-    drawBadge(app, SDL_Rect{616, kChipY, 120, kChipHeight},
+    drawBadge(app, SDL_Rect{626, kChipY, 110, kChipHeight},
               app.masterTempo ? "MT ON" : "MT OFF", gAccent, app.masterTempo);
     const bool quantizeOn = app.quantize && app.bpmModel.set;
     drawBadge(app, SDL_Rect{742, kChipY, 268, kChipHeight},
               quantizeOn ? "QUANTIZE ON" : "QUANTIZE OFF",
               gAccent, quantizeOn);
     const std::string hotCueName = app.hotCuePage == 0 ? "HOT CUE A-D" : "HOT CUE E-H";
-    drawBadge(app, SDL_Rect{440, kChipY + 46, 280, kChipHeight}, hotCueName,
+    drawBadge(app, SDL_Rect{440, kChipY + 46, 282, kChipHeight}, hotCueName,
               kStyle.red, true, true);
-    drawBadge(app, SDL_Rect{726, kChipY + 46, 284, kChipHeight},
+    drawBadge(app, SDL_Rect{728, kChipY + 46, 282, kChipHeight},
               "BEAT JUMP " + std::to_string(1 << std::clamp(app.beatJumpIndex, 0, 5)),
               gAccent, true);
     const bool loadFailureShown = !app.loadFailure.empty() &&
@@ -1310,10 +1310,8 @@ void drawDeck(AppState& app) {
     pumpInput(app);
     drawWaveform(app, 0, kStyle.detailWaveY, kWidth, kStyle.detailWaveHeight, false);
     pumpInput(app);
-    line(renderer, 0, 530, kWidth - 1, 530, kStyle.hairline);
     drawWaveform(app, 0, kStyle.overviewY, kWidth, kStyle.overviewHeight, true);
     pumpInput(app);
-    line(renderer, 0, 632, kWidth - 1, 632, kStyle.hairline);
 
     const bool loopActive = app.audio.loopActive();
     const bool loopInSet = app.loopStage != LoopStage::None;

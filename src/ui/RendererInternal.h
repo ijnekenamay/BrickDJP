@@ -41,7 +41,7 @@ struct UiStyle {
     int detailWaveY = 316;
     int detailWaveHeight = 210;
     int overviewY = 536;
-    int overviewHeight = 92;
+    int overviewHeight = 100;
     int controlsY = 642;
     int controlsHeight = 116;
     int controlsGap = 8;
